@@ -50,6 +50,13 @@ Open http://localhost:8501. Choose **Demo scene (offline)** to try it without do
 
 Analysis is clipped to the exact shape. Pixel size is picked automatically (10 m below 120 km², up to 60 m for large districts). Areas over 7,000 km² (divisions) are refused; pick a district or upazila.
 
+## Inspecting results on the map
+Every results map has a **Click on the map to** switch:
+- **Inspect a point**: click anywhere to see what is there. In *Compare two dates* that means water-body status, crop condition, land cover before → after, NDVI, MNDWI, NDCI, FAI and NDTI, the nearest pond, and before/after image chips. In *Change over time* it means the type and date of change, an NDVI/MNDWI history and an image timeline.
+- **Draw a circle, rectangle or polygon**: get a summary of everything inside the shape. In *Compare two dates*: water bodies and how many have algae, algae area, crop condition, land changed, and a list of ponds. In *Change over time*: area changed by type, hotspots inside, and the cover inside the shape over time.
+
+The map zooms to the selection. **Clear selection** returns to the whole area.
+
 ## Map layers
 - **Base maps:** Esri satellite, Sentinel-2 cloudless (EOX), OpenStreetMap, Esri topographic, OpenTopoMap terrain, CARTO light and dark
 - **Reference overlays:** place names and roads; historic surface water 1984–2021 (JRC); division, district and upazila boundaries; known-place markers

@@ -17,6 +17,7 @@
 :root[data-theme=light]{color-scheme:light}
 :root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
+[hidden]{display:none!important}
 html,body{margin:0}
 body{background:var(--bg);color:var(--ink);font:16px/1.5 "Hind Siliguri",system-ui,sans-serif;overflow-x:clip}
 header{background:var(--river);color:#fff;padding:14px max(2vw,16px);display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline}
@@ -103,6 +104,14 @@ summary{cursor:pointer;font-weight:600}
 .chg{display:block;width:100%;height:auto;overflow:visible}
 .chg text{font:13px 'Hind Siliguri',sans-serif;fill:var(--mute)}
 .chg .end{font-weight:600}
+.tools{position:absolute;left:64px;top:12px;display:flex;flex-wrap:wrap;gap:4px;max-width:calc(100% - 80px)}
+.tools button{min-height:36px;padding:3px 10px;font-size:14px;background:var(--bg)}
+.tools button[aria-pressed=true]{background:#ff2d95;border-color:#ff2d95;color:#fff}
+.ts .tools{top:62px}
+.tip{position:absolute;left:50%;transform:translateX(-50%);bottom:52px;background:var(--ink);color:var(--bg);border-radius:8px;padding:4px 12px;font-size:14px;pointer-events:none;white-space:nowrap;max-width:90%;overflow:hidden;text-overflow:ellipsis}
+#selbox{border-bottom:1px solid var(--line);background:color-mix(in srgb,#ff2d95 5%,var(--bg))}
+#selbox h2{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center}
+#selbox h2 button{font-size:14px;min-height:34px}
 @media(max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.mapwrap{order:-1;min-height:min(112vw,540px)}aside{border-right:0;border-top:1px solid var(--line)}.two{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){table{font-size:13px}th,td{padding:5px 4px}.legend{max-width:62%}}
 @media(prefers-reduced-motion:reduce){.progress div{transition:none}}
@@ -188,6 +197,13 @@ summary{cursor:pointer;font-weight:600}
     <canvas id="map" aria-label="Map of the simulated area with selected layers"></canvas>
     <div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit area" style="font-size:14px">Fit</button></div>
     <div class="timebar" id="timebar" hidden><button id="play" aria-label="Play through periods">▶</button><input id="tslider" type="range" min="0" max="15" value="15" aria-label="Period shown"><b id="tlabel"></b></div>
+    <div class="tools" id="tools">
+      <button data-tool="inspect" aria-pressed="true">Inspect point</button>
+      <button data-tool="circle" aria-pressed="false">Draw circle</button>
+      <button data-tool="poly" aria-pressed="false">Draw polygon</button>
+      <button data-tool="aoi" aria-pressed="false" hidden>Set area of interest</button>
+    </div>
+    <div class="tip" id="tip" hidden></div>
     <div class="status" id="status"></div>
     <div class="legend" id="legend"></div>
     <div class="scalebar" id="scale"></div>
@@ -197,6 +213,7 @@ summary{cursor:pointer;font-weight:600}
   </div>
 </div>
 
+<section class="results" id="selbox" hidden></section>
 <section class="results" id="results">
   <h2 id="headline">Running analysis…</h2>
   <p class="lede" id="lede"></p>
@@ -291,6 +308,7 @@ const $ = id => document.getElementById(id);
 const st = { method: "admin", base: "satA", ov: { bounds: true, water: true, ponds: true, crop: false, land: false, ndvi: false, dndvi: false },
   opacity: .75, circle: [175, 180], radius: 1.5, pts: [], analysed: false, res: null, tab: "ponds", filter: new Set(Object.keys(PC)), sel: null,
   mode: "two", t: 15, persist: 2, interval: "q", ts: null, tsDone: false, pt: null, tsTab: "hot", hsel: null };
+st.tool = "inspect"; st.draft = null; st.selShape = null; st.selPt = null; st.cursor = null;
 st.ov.ctype = true; st.ov.when = false; st.ov.cover = false; st.ov.hot = true;
 const OVS = [["bounds","Upazila boundaries","#ffd400"],["water","Water-body status / algae","#00a86b"],["ponds","Pond markers","#1f6fd1"],["crop","Crop condition","#2e7d32"],["land","Land change (new class)","#c9a26b"],["ndvi","NDVI (greenness) after","#91cf60"],["dndvi","NDVI change","#c51b7d"]];
 const OVS_TS = [["bounds","Upazila boundaries","#ffd400"],["ctype","Type of change","#e8452c"],["when","When it changed","#cc4778"],["cover","Cover in the period shown","#2e8b3a"],["hot","Change hotspot markers","#1f6fd1"]];
@@ -377,6 +395,16 @@ function draw() {
     else path(g.p);
     if (st.method !== "admin") ctx.fill(); ctx.stroke(); }
   if (st.method === "poly") for (const [y, x] of st.pts) { ctx.beginPath(); ctx.arc(ox + x * sc, oy + y * sc, 5, 0, 7); ctx.fillStyle = "#00e5ff"; ctx.fill(); }
+  const shp = (g, dash) => { ctx.setLineDash(dash ? [7, 5] : []); ctx.lineWidth = 3; ctx.strokeStyle = "#ff2d95"; ctx.fillStyle = "#ff2d9514";
+    if (g.kind === "circle") { ctx.beginPath(); ctx.arc(ox + g.c[1] * sc, oy + g.c[0] * sc, Math.max(g.r, .5) * sc, 0, 7); ctx.fill(); ctx.stroke(); }
+    else if (g.p.length) { ctx.beginPath(); g.p.forEach(([y, x], k) => k ? ctx.lineTo(ox + x * sc, oy + y * sc) : ctx.moveTo(ox + x * sc, oy + y * sc));
+      if (dash && st.cursor) ctx.lineTo(ox + st.cursor[1] * sc, oy + st.cursor[0] * sc); if (!dash) { ctx.closePath(); ctx.fill(); } ctx.stroke();
+      if (dash) for (const [y, x] of g.p) { ctx.beginPath(); ctx.arc(ox + x * sc, oy + y * sc, 4, 0, 7); ctx.fillStyle = "#ff2d95"; ctx.fill(); } }
+    ctx.setLineDash([]); };
+  if (st.selShape) shp(st.selShape, false);
+  if (st.draft) shp(st.draft, true);
+  if (st.mode === "two" && st.selPt) { const X = ox + (st.selPt[1] + .5) * sc, Y = oy + (st.selPt[0] + .5) * sc;
+    ctx.strokeStyle = "#ff2d95"; ctx.lineWidth = 3; ctx.beginPath(); ctx.arc(X, Y, 9, 0, 7); ctx.moveTo(X - 14, Y); ctx.lineTo(X + 14, Y); ctx.moveTo(X, Y - 14); ctx.lineTo(X, Y + 14); ctx.stroke(); }
   if (st.mode === "ts" && st.ts && st.ov.hot) for (const h of st.ts.hot) {
     const r = Math.max(5, Math.min(13, 3 + Math.sqrt(h.area) * 1.2));
     ctx.beginPath(); ctx.arc(ox + h.cx * sc, oy + h.cy * sc, r, 0, 7); ctx.fillStyle = CHG[h.k][1]; ctx.fill();
@@ -414,16 +442,23 @@ cvs.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, 
 cvs.addEventListener("pointermove", e => {
   const [y, x] = toScene(e);
   $("coords").textContent = x >= 0 && x < N && y >= 0 && y < N ? `Lat, Lon: ${toLat(y).toFixed(5)}, ${toLon(x).toFixed(5)}` : "Lat, Lon: –";
+  if (st.draft) { st.cursor = [y, x]; if (st.draft.kind === "circle") st.draft.r = Math.hypot(y - st.draft.c[0], x - st.draft.c[1]); if (!drag) draw(); }
   if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
     if (drag.moved) { st.touched = true; ox = drag.ox + dx; oy = drag.oy + dy; $("popup").style.display = "none"; draw(); } return; }
   hover(e, y, x);
 });
 cvs.addEventListener("pointerup", e => { const d = drag; drag = null; if (!d || d.moved) return;
   const [y, x] = toScene(e); if (x < 0 || x >= N || y < 0 || y >= N) return;
-  if (st.method === "circle") { st.circle = [y, x]; aoiChanged(); }
-  else if (st.method === "poly") { st.pts.push([y, x]); aoiChanged(); }
-  else if (st.mode === "ts") { const h = hotAt(e); if (h) selectHot(h.id, false); else if (st.ts) { st.pt = [Math.floor(y), Math.floor(x)]; st.tsTab = "point"; tab(); draw(); } }
-  else { const p = pondAt(e); if (p) select(p.id, false); } });
+  if (st.tool === "aoi") { if (st.method === "circle") st.circle = [y, x]; else if (st.method === "poly") st.pts.push([y, x]); aoiChanged(); return; }
+  if (st.tool === "circle") { if (!st.draft) { st.draft = { kind: "circle", c: [y, x], r: 0 }; tip("Click again to set the radius"); draw(); }
+    else { st.draft.r = Math.hypot(y - st.draft.c[0], x - st.draft.c[1]); finishShape(); } return; }
+  if (st.tool === "poly") { if (!st.draft) st.draft = { kind: "poly", p: [] };
+    const f = st.draft.p[0]; if (f && st.draft.p.length >= 3 && Math.hypot((f[0] - y) * sc, (f[1] - x) * sc) < 12) return finishShape();
+    st.draft.p.push([y, x]); tip(st.draft.p.length < 3 ? `Corner ${st.draft.p.length} added – keep clicking` : "Double-click, or click the first corner, to finish"); draw(); return; }
+  if (st.mode === "ts") { const h = hotAt(e); if (h) selectHot(h.id, false); else if (st.ts) { st.pt = [Math.floor(y), Math.floor(x)]; st.selShape = null; zoomPoint(st.pt); renderSel(); st.tsTab = "point"; tab(); draw(); } return; }
+  const p = pondAt(e); if (p) select(p.id, false);
+  st.selPt = p ? [Math.floor(p.cy), Math.floor(p.cx)] : [Math.floor(y), Math.floor(x)]; st.selShape = null; if (!p) zoomPoint(st.selPt); renderSel(); draw(); });
+cvs.addEventListener("dblclick", e => { if (st.tool === "poly" && st.draft && st.draft.p.length >= 3) finishShape(); });
 cvs.addEventListener("wheel", e => { e.preventDefault(); const r = cvs.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : .8, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
 function zoomAt(f, px, py) { st.touched = true; const ns = Math.max(Math.min(W, H) / N * .5, Math.min(sc * f, 40)); f = ns / sc; ox = px - (px - ox) * f; oy = py - (py - oy) * f; sc = ns; $("popup").style.display = "none"; draw(); }
 $("zin").onclick = () => zoomAt(1.4, W / 2, H / 2); $("zout").onclick = () => zoomAt(1 / 1.4, W / 2, H / 2); $("zfit").onclick = () => { fit(); draw(); };
@@ -433,7 +468,8 @@ function showPopup(p) { const el = $("popup");
   el.innerHTML = `<b>Water body ${p.id}: ${p.status}</b><br>${p.area.toFixed(2)} ha · algae ${p.algae.toFixed(0)}%<br>Covered ${p.cov.toFixed(0)}% · bloom ${p.bloom.toFixed(0)}% · open ${p.open.toFixed(0)}%<br>${toLat(p.cy).toFixed(5)}, ${toLon(p.cx).toFixed(5)}`;
   let x = ox + p.cx * sc + 14, y = oy + p.cy * sc - 20; if (x + 240 > W) x -= 268; y = Math.max(8, Math.min(H - 110, y));
   el.style.left = x + "px"; el.style.top = y + "px"; el.style.display = "block"; }
-function hover(e) { if (st.mode === "ts") { const h = hotAt(e); cvs.style.cursor = h ? "pointer" : st.method === "circle" || st.method === "poly" ? "crosshair" : st.ts ? "cell" : "grab";
+function hover(e) { if (st.tool !== "inspect") { cvs.style.cursor = "crosshair"; return; }
+  if (st.mode === "ts") { const h = hotAt(e); cvs.style.cursor = h ? "pointer" : st.method === "circle" || st.method === "poly" ? "crosshair" : st.ts ? "cell" : "grab";
     if (h) showHot(h); else if (!st.hsel) $("popup").style.display = "none"; return; }
   const p = pondAt(e); cvs.style.cursor = p ? "pointer" : st.method === "circle" || st.method === "poly" ? "crosshair" : "grab";
   if (p) showPopup(p); else if (!st.sel) $("popup").style.display = "none"; }
@@ -461,6 +497,7 @@ $("qres").onclick = e => { const b = e.target.closest("button"); if (b) usePlace
 $("method").onchange = () => { st.method = $("method").value;
   for (const m of ["admin", "place", "search", "circle", "poly"]) $("m-" + m).hidden = m !== st.method;
   $("radiusBox").hidden = !["place", "search", "circle"].includes(st.method);
+  const clickAoi = st.method === "circle" || st.method === "poly"; $("tools").querySelector("[data-tool=aoi]").hidden = !clickAoi; setTool(clickAoi ? "aoi" : "inspect");
   if (st.method === "place") usePlace($("place").value); else aoiChanged(); };
 $("radius").oninput = () => { st.radius = +$("radius").value; $("rv").textContent = st.radius; aoiChanged(); };
 $("undo").onclick = () => { st.pts.pop(); aoiChanged(); }; $("clear").onclick = () => { st.pts = []; aoiChanged(); };
@@ -554,7 +591,7 @@ const STEPS = ["Searching Sentinel-2 scenes… 7 found", "Masking clouds with th
 function run(instant) {
   $("run").disabled = true; st.sel = null; st.hsel = null; $("popup").style.display = "none";
   if (st.mode === "ts") return runTS(instant);
-  const fin = () => { st.res = analyse(); st.analysed = true; $("status").style.display = "none"; $("bar").style.width = "0"; render(); aoiChanged(); };
+  const fin = () => { st.res = analyse(); st.analysed = true; $("status").style.display = "none"; $("bar").style.width = "0"; render(); aoiChanged(); renderSel(); };
   if (instant) return fin();
   let k = 0; $("status").style.display = "block";
   const tick = () => { if (k < STEPS.length) { $("status").textContent = STEPS[k]; $("bar").style.width = (100 * (k + 1) / STEPS.length) + "%"; k++; setTimeout(tick, 260); } else fin(); };
@@ -628,7 +665,7 @@ function tsAnalyse() {
 }
 function runTS(instant) {
   const fin = () => { st.ts = tsAnalyse(); delete cache.ctype; delete cache.when; st.tsDone = true; st.pt = null;
-    $("status").style.display = "none"; $("bar").style.width = "0"; renderTS(); aoiChanged(); };
+    $("status").style.display = "none"; $("bar").style.width = "0"; renderTS(); aoiChanged(); renderSel(); };
   if (instant) return fin();
   const steps = [`Searching Sentinel-2 scenes… ${st.interval === "q" ? 16 : 4} periods`, "Building one cloud-free composite per period", "Classifying cover in every period", "Finding lasting changes", "Grouping change hotspots"];
   let k = 0; $("status").style.display = "block";
@@ -646,8 +683,8 @@ function renderTS() {
   $("kpis").innerHTML = kpi("Periods analysed", r.Tn) + kpi("Change hotspots", r.hot.length) + dl(1, "Water, last period") + dl(3, "Vegetation, last period") + dl(4, "Algae / weeds, last period") + dl(2, "Bare / built-up, last period");
   tab();
 }
-function lineChart(series, labels, yMin, yMax, unit) {
-  const W = Math.max(300, $("panel").clientWidth || 700), H = 270, L = 54, Rm = W < 520 ? 12 : 150, Tp = 26, B = 30;
+function lineChart(series, labels, yMin, yMax, unit, width) {
+  const W = Math.max(300, width || $("panel").clientWidth || 700), H = 270, L = 54, Rm = W < 520 ? 12 : 150, Tp = 26, B = 30;
   const nice = v => { const e = 10 ** Math.floor(Math.log10(v)), f = v / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; };
   const lo = yMin ?? 0, hi = yMax ?? nice((Math.max(...series.flatMap(s => s.values.filter(v => v != null))) || 1) * 1.05);
   const X = k => L + (W - L - Rm) * (labels.length > 1 ? k / (labels.length - 1) : .5), Y = v => Tp + (H - Tp - B) * (1 - (v - lo) / (hi - lo));
@@ -710,7 +747,7 @@ function showHot(h) { const el = $("popup"), labs = st.ts.P.map(plabel);
   el.innerHTML = `<b>#${h.id} ${CHG[h.k][0]}</b><br>${h.area.toFixed(1)} ha · ${labs[h.w]}${h.recent ? " (recent)" : ""}<br>${COV[h.from][0]} → ${COV[h.to][0]}<br>${toLat(h.cy).toFixed(5)}, ${toLon(h.cx).toFixed(5)}`;
   let x = ox + h.cx * sc + 14, y = oy + h.cy * sc - 20; if (x + 240 > W) x -= 268; y = Math.max(56, Math.min(H - 110, y));
   el.style.left = x + "px"; el.style.top = y + "px"; el.style.display = "block"; }
-function selectHot(id, fly) { const h = st.ts.hot.find(x => x.id === id); if (!h) return; st.hsel = id; st.pt = [Math.floor(h.cy), Math.floor(h.cx)];
+function selectHot(id, fly) { const h = st.ts.hot.find(x => x.id === id); if (!h) return; st.hsel = id; st.pt = [Math.floor(h.cy), Math.floor(h.cx)]; st.selShape = null; renderSel();
   if (fly) { sc = Math.max(sc, Math.min(W, H) / 90); ox = W / 2 - h.cx * sc; oy = H / 2 - h.cy * sc; st.touched = true; }
   draw(); showHot(h); if (fly) wrap.scrollIntoView({ behavior: "smooth", block: "center" }); }
 function legendTS() {
@@ -736,9 +773,88 @@ $("modes").onclick = e => { const b = e.target.closest("button"); if (!b || b.da
   const ts = st.mode === "ts"; $("sec-ts").hidden = !ts; $("sec-two").hidden = ts; $("timebar").hidden = !ts;
   $("sec2").textContent = ts ? "2 · Time frame" : "2 · Time periods";
   $("bases").children[0].textContent = ts ? "Satellite, period shown" : "Satellite after"; $("bases").children[1].textContent = ts ? "Satellite, first period" : "Satellite before";
-  $("popup").style.display = "none"; buildOverlays(); syncSlider(); if (!st.touched) fit();
+  $("popup").style.display = "none"; buildOverlays(); syncSlider(); wrap.classList.toggle("ts", ts); st.selPt = null; st.selShape = null; st.draft = null; st.pt = null; st.hsel = null; st.sel = null; setTool(st.tool === "aoi" ? "aoi" : "inspect"); renderSel(); st.touched = false; fit();
   if (ts && !st.tsDone) run(false); else if (ts) renderTS(); else render(); draw(); };
 syncSlider();
+
+/* ================= Map selection: inspect a point, draw a circle or polygon ================= */
+function tip(t) { const el = $("tip"); el.hidden = !t; el.textContent = t || ""; }
+function setTool(t) { st.tool = t; st.draft = null; for (const b of $("tools").children) b.setAttribute("aria-pressed", b.dataset.tool === t);
+  tip(t === "circle" ? "Click the centre of the circle" : t === "poly" ? "Click the first corner of the polygon" : t === "aoi" ? (st.method === "circle" ? "Click to set the centre of the area of interest" : "Click to add corners of the area of interest") : ""); draw(); }
+$("tools").onclick = e => { const b = e.target.closest("button"); if (b) setTool(b.dataset.tool); };
+function zoomTo(y0, x0, y1, x1) { const pad = 1.25, w = Math.max(x1 - x0, 12) * pad, h = Math.max(y1 - y0, 12) * pad, top = st.mode === "ts" ? 100 : 50;
+  sc = Math.min(W / w, (H - top) / h, 40); ox = W / 2 - (x0 + x1) / 2 * sc; oy = top + (H - top) / 2 - (y0 + y1) / 2 * sc; st.touched = true; }
+function zoomPoint([y, x]) { if (sc < Math.min(W, H) / 110) zoomTo(y - 25, x - 25, y + 25, x + 25); }
+function finishShape() { const g = st.draft; st.draft = null; st.cursor = null; tip("");
+  if (g.kind === "circle" && g.r < 1) return draw();
+  st.selShape = g; st.selPt = null;
+  if (g.kind === "circle") zoomTo(g.c[0] - g.r, g.c[1] - g.r, g.c[0] + g.r, g.c[1] + g.r);
+  else { const ys = g.p.map(p => p[0]), xs = g.p.map(p => p[1]); zoomTo(Math.min(...ys), Math.min(...xs), Math.max(...ys), Math.max(...xs)); }
+  setTool("inspect"); renderSel(); $("selbox").scrollIntoView({ behavior: "smooth", block: "nearest" }); }
+function selMask(g) { const m = new Uint8Array(K);
+  let y0 = 0, y1 = N, x0 = 0, x1 = N;
+  if (g.kind === "circle") { y0 = Math.max(0, Math.floor(g.c[0] - g.r)); y1 = Math.min(N, Math.ceil(g.c[0] + g.r) + 1); x0 = Math.max(0, Math.floor(g.c[1] - g.r)); x1 = Math.min(N, Math.ceil(g.c[1] + g.r) + 1); }
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++)
+    m[y * N + x] = g.kind === "circle" ? ((y + .5 - g.c[0]) ** 2 + (x + .5 - g.c[1]) ** 2 <= g.r * g.r ? 1 : 0) : (pip(x + .5, y + .5, g.p) ? 1 : 0);
+  return m; }
+const inShape = (g, y, x) => g.kind === "circle" ? (y - g.c[0]) ** 2 + (x - g.c[1]) ** 2 <= g.r * g.r : pip(x, y, g.p);
+function chipsHTML(items) { return `<div class="chips">${items.map(([name, lab, col]) => `<figure><canvas width="96" height="96" data-sel-chip="${name}" style="border-color:${col || "transparent"}"></canvas><figcaption>${lab}</figcaption></figure>`).join("")}</div>`; }
+function drawChips(root, y, x) { for (const c of root.querySelectorAll("canvas[data-sel-chip]")) { const g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+  g.drawImage(raster(c.dataset.selChip), x - 25, y - 25, 50, 50, 0, 0, 96, 96); g.strokeStyle = "#ff2d95"; g.lineWidth = 2; g.strokeRect(44, 44, 8, 8); } }
+const kv = rows => `<div class="scroll"><table><tbody>${rows.map(([a, b]) => `<tr><td style="color:var(--mute)">${a}</td><td>${b}</td></tr>`).join("")}</tbody></table></div>`;
+const dot = (c, n) => `<span class="chip"><i style="background:${c || "#bbb"}"></i>${n}</span>`;
+function renderSel() {
+  const box = $("selbox"), g = st.selShape, f3 = v => v.toFixed(2);
+  const head = (t, sub) => `<h2>${t}<button id="selclear">Clear selection</button><button id="selall">Show whole area</button></h2><p class="lede">${sub}</p>`;
+  if (!g && !(st.mode === "two" ? st.selPt : (st.pt && st.ts))) { box.hidden = true; return; }
+  box.hidden = false; let h = "";
+  if (!g && st.mode === "two") {
+    const [y, x] = st.selPt, i = y * N + x, near = st.res && st.res.ponds.find(p => Math.hypot(p.cy - y, p.cx - x) < 8);
+    h = head(`Point ${toLat(y).toFixed(5)}, ${toLon(x).toFixed(5)}`, near ? `Inside water body #${near.id}: ${near.status}, ${near.area.toFixed(2)} ha, ${near.algae.toFixed(0)}% algae.` : "What the satellite layers show at this spot, before and after.")
+      + `<div class="two"><div>${kv([["Water-body status (after)", ws[i] ? dot(WS[ws[i]][1], WS[ws[i]][0]) : "Not a water body"],
+        ["Crop condition (after)", cA[i] ? dot(CC[cA[i]][1], CC[cA[i]][0]) : "Not cropland"],
+        ["Land cover", `${dot(LC[lB[i]][1], LC[lB[i]][0])} → ${dot(LC[lA[i]][1], LC[lA[i]][0])}`],
+        ["NDVI greenness", `${f3(ndB[i])} → ${f3(ndA[i])}`], ["Open water", `${isW(tB[i]) ? "yes" : "no"} → ${isW(tA[i]) ? "yes" : "no"}`]])}</div>
+        <div><p class="hint" style="margin:0">True colour, 1 km around the point</p>${chipsHTML([["satB", "Before"], ["satA", "After"]])}</div></div>`;
+    box.innerHTML = h; drawChips(box, y, x);
+  } else if (!g) {
+    const [y, x] = st.pt, i = y * N + x, r = st.ts, labs = r.P.map(plabel), k0 = r.ctype[i], cv = r.P.map(t => coverAt(t, i));
+    h = head(`Point ${toLat(y).toFixed(5)}, ${toLon(x).toFixed(5)}`, k0 ? `${CHG[k0][0]}, started ${labs[r.when[i]]}.` : "No lasting change at this spot.")
+      + lineChart([{ name: "NDVI (greenness)", color: "#2e8b3a", values: r.P.map((t, k) => cv[k] ? TS.nd[t * K + i] : null), dots: cv.map(c => COV[c][1] || "#999") }], labs, -0.6, 1, "NDVI", box.clientWidth - 40)
+      + `<p class="hint">Dots show the cover in each period: blue water, green vegetation, teal algae/weeds, brown bare. Gaps are cloud.</p>`
+      + chipsHTML(r.P.map((t, k) => ["rgb:" + t, labs[k], COV[cv[k]][1]]));
+    box.innerHTML = h; drawChips(box, y, x);
+  } else {
+    const m = selMask(g); let n = 0; for (let k = 0; k < K; k++) n += m[k];
+    const ha = c => f1(c * HA), cnt = (arr, k) => { let c = 0; for (let j = 0; j < K; j++) if (m[j] && arr[j] === k) c++; return c; };
+    const shapeName = g.kind === "circle" ? `Circle, radius ${f1(g.r * PXM / 1000)} km` : `Polygon, ${g.p.length} corners`;
+    if (st.mode === "two") {
+      const pin = st.res ? st.res.ponds.filter(p => inShape(g, p.cy, p.cx)) : [], alg = pin.filter(p => ["Algae-covered", "Algal bloom", "Partly algae-covered"].includes(p.status));
+      let crop = 0, healthy = 0, changed = 0, algae = 0; for (let j = 0; j < K; j++) if (m[j]) { if (cA[j]) { crop++; if (cA[j] === 5) healthy++; } if (lB[j] !== lA[j]) changed++; if (ws[j] === 3 || ws[j] === 4) algae++; }
+      h = head(`Selected area: ${ha(n)} ha`, `${shapeName} · centre ${toLat(g.kind === "circle" ? g.c[0] : g.p[0][0]).toFixed(4)}, ${toLon(g.kind === "circle" ? g.c[1] : g.p[0][1]).toFixed(4)}`)
+        + `<div class="kpis">${kpi("Water bodies inside", pin.length)}${kpi("With algae or weeds", alg.length)}${kpi("Algae area", `${ha(algae)} ha`)}${kpi("Healthy crop", `${(100 * healthy / Math.max(crop, 1)).toFixed(0)}%`)}${kpi("Land changed", `${ha(changed)} ha`)}</div>
+        <div class="two"><div>${table(["Water-body surface (after)", "Area (ha)"], WS.map((w, k) => k && cnt(ws, k) ? `<tr><td>${dot(w[1], w[0])}</td><td class="n">${ha(cnt(ws, k))}</td></tr>` : "").filter(Boolean), k => k > 0)}</div>
+        <div>${table(["Crop condition (after)", "Area (ha)"], CC.map((w, k) => k && cnt(cA, k) ? `<tr><td>${dot(w[1], w[0])}</td><td class="n">${ha(cnt(cA, k))}</td></tr>` : "").filter(Boolean), k => k > 0)}</div></div>`
+        + (pin.length ? `<h3 style="margin:14px 0 6px;font-size:18px">Water bodies inside</h3>` + table(["#", "Status", "Area (ha)", "Algae %", "Lat", "Lon"], pin.map(p => `<tr class="click" data-id="${p.id}"><td class="n">${p.id}</td><td>${dot(PC[p.status], p.status)}</td><td class="n">${p.area.toFixed(2)}</td><td class="n">${p.algae.toFixed(0)}</td><td class="n">${toLat(p.cy).toFixed(5)}</td><td class="n">${toLon(p.cx).toFixed(5)}</td></tr>`), k => k !== 1) : "");
+    } else if (st.ts) {
+      const r = st.ts, labs = r.P.map(plabel), hin = r.hot.filter(x => inShape(g, x.cy, x.cx));
+      let ch = 0; const by = new Array(10).fill(0); for (let j = 0; j < K; j++) if (m[j] && r.ctype[j]) { ch++; by[r.ctype[j]]++; }
+      const cov = [1, 3, 2, 4].map(k => ({ name: COV[k][0], color: COV[k][1], values: r.P.map(t => { let c = 0; for (let j = 0; j < K; j++) if (m[j] && coverAt(t, j) === k) c++; return c * HA; }) }));
+      h = head(`Selected area: ${ha(n)} ha`, `${shapeName} · ${labs[0]} to ${labs[labs.length - 1]}`)
+        + `<div class="kpis">${kpi("Changed", `${ha(ch)} ha`)}${kpi("Share changed", `${(100 * ch / Math.max(n, 1)).toFixed(1)}%`)}${kpi("Hotspots inside", hin.length)}</div>
+        <div class="two"><div>${table(["Change inside the shape", "Area (ha)"], by.map((v, k) => k && v ? `<tr><td>${dot(CHG[k][1], CHG[k][0])}</td><td class="n">${ha(v)}</td></tr>` : "").filter(Boolean), k => k > 0)}</div>
+        <div>${hin.length ? table(["#", "Hotspot", "Area (ha)", "When"], hin.map(x => `<tr class="click" data-h="${x.id}"><td class="n">${x.id}</td><td>${dot(CHG[x.k][1], CHG[x.k][0])}</td><td class="n">${x.area.toFixed(1)}</td><td>${labs[x.w]}</td></tr>`), k => k === 0 || k === 2) : '<p class="hint">No hotspots inside.</p>'}</div></div>
+        <h3 style="margin:14px 0 4px;font-size:18px">Cover inside the shape per period</h3>${lineChart(cov, labs, 0, null, "ha", box.clientWidth - 40)}`;
+    } else h = head(`Selected area: ${ha(n)} ha`, "Run the analysis to summarise this area.");
+    box.innerHTML = h;
+  }
+}
+$("selbox").onclick = e => {
+  if (e.target.id === "selclear") { st.selShape = null; st.selPt = null; if (st.mode === "ts") st.pt = null; st.hsel = null; st.sel = null; $("popup").style.display = "none"; renderSel(); draw(); return; }
+  if (e.target.id === "selall") { st.touched = false; fit(); draw(); return; }
+  const tr = e.target.closest("tr[data-id]"); if (tr) return select(+tr.dataset.id, true);
+  const th = e.target.closest("tr[data-h]"); if (th) return selectHot(+th.dataset.h, true);
+};
 
 $("legend").onclick = e => { if (e.target.closest("#lgbtn")) { st.legendClosed = !st.legendClosed; legend(); } };
 st.legendClosed = wrap.getBoundingClientRect().width < 600;

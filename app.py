@@ -222,6 +222,97 @@ def base_map(center, zoom, draw=False):
     return m
 
 
+
+
+# ----------------------------------------------------------------------------
+# Results-map selection: inspect a point or draw a shape, then zoom to it
+# ----------------------------------------------------------------------------
+def selection_controls(key):
+    c1, c2 = st.columns([3, 1])
+    mode = c1.radio("Click on the map to", ["Inspect a point", "Draw a circle, rectangle or polygon"],
+                    horizontal=True, key=f"{key}_mode")
+    if ss.get(f"{key}_sel") and c2.button("Clear selection", key=f"{key}_clear", width="stretch"):
+        ss.pop(f"{key}_sel", None)
+        st.rerun()
+    return mode.startswith("Inspect")
+
+
+def add_selection(m, key):
+    import folium
+    sel = ss.get(f"{key}_sel")
+    if not sel:
+        return None
+    if sel["kind"] == "point":
+        folium.CircleMarker([sel["lat"], sel["lon"]], radius=9, color="#ff2d95", weight=3, fill=False,
+                            tooltip="Selected point").add_to(m)
+        folium.CircleMarker([sel["lat"], sel["lon"]], radius=2, color="#ff2d95", fill=True).add_to(m)
+    else:
+        folium.GeoJson(mapping(wkt.loads(sel["wkt"])), name="Selected area",
+                       style_function=lambda _f: {"color": "#ff2d95", "weight": 3, "dashArray": "6 4",
+                                                  "fillOpacity": 0.06}).add_to(m)
+    return sel
+
+
+def selection_bounds(sel):
+    if not sel:
+        return None
+    if sel["kind"] == "point":
+        d = 0.006
+        return (sel["lon"] - d, sel["lat"] - d, sel["lon"] + d, sel["lat"] + d)
+    w, s_, e, n = wkt.loads(sel["wkt"]).bounds
+    pw, ph = max((e - w) * 0.15, 0.002), max((n - s_) * 0.15, 0.002)
+    return (w - pw, s_ - ph, e + pw, n + ph)
+
+
+def show_selectable_map(m, key, inspect, height=620):
+    from folium.plugins import Draw
+    from streamlit_folium import st_folium
+    if not inspect:
+        Draw(draw_options={"polyline": False, "circlemarker": False, "marker": False, "rectangle": True,
+                           "polygon": True, "circle": True}, edit_options={"edit": False}).add_to(m)
+    out = st_folium(m, height=height, use_container_width=True, key=f"{key}_{'i' if inspect else 'd'}",
+                    returned_objects=["last_clicked"] if inspect else ["last_active_drawing"]) or {}
+    if inspect:
+        clk = out.get("last_clicked")
+        if clk and clk != ss.get(f"{key}_lastclk"):
+            ss[f"{key}_lastclk"] = clk
+            ss[f"{key}_sel"] = {"kind": "point", "lat": clk["lat"], "lon": clk["lng"]}
+            st.rerun()
+    else:
+        d = out.get("last_active_drawing")
+        if d and d != ss.get(f"{key}_lastdraw"):
+            ss[f"{key}_lastdraw"] = d
+            ss[f"{key}_sel"] = {"kind": "shape", "wkt": G.from_drawing(d).wkt}
+            st.rerun()
+
+
+def sel_pixel(sel, scene):
+    try:
+        r, c = TS.latlon_to_pixel(scene, sel["lat"], sel["lon"])
+    except Exception:
+        return None
+    h, w = next(iter(scene.bands.values())).shape
+    return (r, c) if 0 <= r < h and 0 <= c < w else None
+
+
+def chips(scenes_, captions, row, col, metres=500, ncols=8):
+    half = int(metres / scenes_[0].resolution)
+    h, w = next(iter(scenes_[0].bands.values())).shape
+    r0, r1, c0, c1 = max(0, row - half), min(h, row + half), max(0, col - half), min(w, col + half)
+    cols = st.columns(min(ncols, len(scenes_)))
+    for i, sc_ in enumerate(scenes_):
+        img = I.true_color({b: v[r0:r1, c0:c1] for b, v in sc_.bands.items()})
+        rr, cc = row - r0, col - c0
+        img[max(0, rr - 2):rr + 3, max(0, cc - 2):cc + 3] = [1, 0.18, 0.58]
+        cols[i % len(cols)].image(img, caption=captions[i], width="stretch", clamp=True)
+
+
+def ponds_in(df, g):
+    from shapely.geometry import Point
+    if df is None or not len(df):
+        return df
+    return df[[g.contains(Point(lo, la)) if np.isfinite(la) else False for la, lo in zip(df["Lat"], df["Lon"])]]
+
 resolution = 20
 if live:
     import folium
@@ -371,6 +462,7 @@ if ts_mode:
         }
         chosen = st.multiselect("Layers to add", list(TLAYERS),
                                 default=[f"True colour – {show_period}", "Type of change"])
+        inspect = selection_controls("tsmap")
         tm = base_map(G.BD_CENTER, 13)
         bounds = None
         if ref.transform is not None:
@@ -380,14 +472,56 @@ if ts_mode:
             M.add_aoi(tm, geom)
         if len(hot):
             M.add_hotspots(tm, hot, {v[0]: v[1] for v in TS.CHANGE.values()})
-        if bounds:
-            (s_, w_), (n_, e_) = bounds
-            M.finish(tm, (w_, s_, e_, n_))
-        else:
-            M.finish(tm)
-        st_folium(tm, height=620, use_container_width=True, key="ts_map", returned_objects=[])
+        sel = add_selection(tm, "tsmap")
+        full = ((bounds[0][1], bounds[0][0], bounds[1][1], bounds[1][0]) if bounds
+                else geom.bounds if live and geom is not None else None)
+        M.finish(tm, selection_bounds(sel) or full)
+        show_selectable_map(tm, "tsmap", inspect)
         st.markdown(M.legend_html("Type of change", TS.CHANGE), unsafe_allow_html=True)
-        st.caption(f"'When it changed' runs from dark purple ({labels[0]}) to yellow ({labels[-1]}).")
+        st.caption(f"'When it changed' runs from dark purple ({labels[0]}) to yellow ({labels[-1]}). "
+                   "Zoom with the mouse wheel or +/−; the map zooms to your selection.")
+
+        if sel and sel["kind"] == "point":
+            px_ = sel_pixel(sel, ref)
+            st.markdown(f"#### Selected point {sel['lat']:.5f}, {sel['lon']:.5f}")
+            if px_ is None or not valid_px[px_]:
+                st.warning("That point is outside the analysed area.")
+            else:
+                row, col = px_
+                k = int(res["ctype"][row, col])
+                st.markdown(f"**{TS.CHANGE[k][0]}**" + (f" – started {labels[res['when'][row, col]]}" if k else "")
+                            + f" · cover went from **{TS.COVER[int(res['base'][row, col])][0].lower()}** to "
+                              f"**{TS.COVER[int(res['final'][row, col])][0].lower()}**")
+                hist = TS.point_history(res, row, col)
+                st.line_chart(hist[["NDVI", "MNDWI"]], color=["#2e8b3a", "#1f6fd1"])
+                st.caption("NDVI = greenness; MNDWI above 0 = water. Image timeline, 1 km around the point:")
+                chips(scenes, labels, row, col)
+        elif sel:
+            g = wkt.loads(sel["wkt"])
+            mk = G.scene_mask(g, ref) & valid_px
+            st.markdown(f"#### Selected area: {mk.sum() * res['px_ha']:,.1f} ha")
+            if not mk.any():
+                st.warning("The shape does not overlap the analysed area.")
+            else:
+                chg = mk & (res["ctype"] > 0)
+                hin = ponds_in(hot, g)
+                a1, a2, a3 = st.columns(3)
+                a1.metric("Changed", f"{chg.sum() * res['px_ha']:,.1f} ha", f"{100 * chg.sum() / mk.sum():.1f}% of selection",
+                          delta_color="off")
+                a2.metric("Change hotspots inside", len(hin))
+                a3.metric("Periods", len(labels))
+                rows_ = [{"Change": TS.CHANGE[k][0], "Area (ha)": round(((res["ctype"] == k) & mk).sum() * res["px_ha"], 1)}
+                         for k in range(1, 10) if ((res["ctype"] == k) & mk).any()]
+                cov = pd.DataFrame({TS.COVER[k][0]: [round(((c == k) & mk).sum() * res["px_ha"], 1) for c in res["cover"]]
+                                    for k in range(1, 5)}, index=labels)
+                c1, c2 = st.columns(2)
+                c1.markdown("**Changes inside the shape**")
+                c1.dataframe(pd.DataFrame(rows_), width="stretch", hide_index=True)
+                c2.markdown("**Cover inside the shape per period (ha)**")
+                c2.line_chart(cov, color=[TS.COVER[k][1] for k in range(1, 5)], height=240)
+                if len(hin):
+                    st.markdown("**Hotspots inside**")
+                    st.dataframe(hin.drop(columns=["_row", "_col"]), width="stretch", hide_index=True)
 
     with tabs[1]:
         st.markdown("**Area of each cover type per period (ha)**")
@@ -614,6 +748,7 @@ with tabs[0]:
         }
         chosen = st.multiselect("Result layers to add (switch them on/off in the map's layer box)", list(LAYERS),
                                 default=["True colour – after", "Water-body status / algae"])
+        inspect = selection_controls("rmap")
         rm = base_map(G.BD_CENTER, 13)
         bounds = None
         with st.spinner("Preparing map layers…"):
@@ -623,17 +758,70 @@ with tabs[0]:
             M.add_aoi(rm, geom)
         if len(ponds):
             M.add_ponds(rm, ponds, A.POND_COLORS)
-        if bounds:
-            (s_, w_), (n_, e_) = bounds
-            M.finish(rm, (w_, s_, e_, n_))
-        elif live and geom is not None:
-            M.finish(rm, geom.bounds)
-        else:
-            M.finish(rm)
-        st_folium(rm, height=620, use_container_width=True, key="results_map", returned_objects=[])
+        sel = add_selection(rm, "rmap")
+        full = ((bounds[0][1], bounds[0][0], bounds[1][1], bounds[1][0]) if bounds
+                else geom.bounds if live and geom is not None else None)
+        M.finish(rm, selection_bounds(sel) or full)
+        show_selectable_map(rm, "rmap", inspect)
         st.markdown(M.legend_html("Water-body status", A.WATER_STATUS), unsafe_allow_html=True)
         st.markdown(M.legend_html("Pond markers", {i + 1: kv for i, kv in enumerate(A.POND_COLORS.items())}),
                     unsafe_allow_html=True)
+
+        if sel and sel["kind"] == "point":
+            px_ = sel_pixel(sel, after)
+            st.markdown(f"#### Selected point {sel['lat']:.5f}, {sel['lon']:.5f}")
+            if px_ is None or not (np.isfinite(idx_a["NDVI"][px_]) or np.isfinite(idx_b["NDVI"][px_])):
+                st.warning("That point is outside the analysed area.")
+            else:
+                r_, c_ = px_
+                f3 = lambda v: "–" if not np.isfinite(v) else f"{v:.3f}"
+                info = pd.DataFrame([
+                    ("Water-body status (after)", A.WATER_STATUS[int(wstatus[r_, c_])][0]),
+                    ("Crop condition (after)", A.CROP_CLASSES[int(crop_after[r_, c_])][0]),
+                    ("Land cover", f"{A.LAND_CLASSES[int(lb[r_, c_])][0]} → {A.LAND_CLASSES[int(la[r_, c_])][0]}"),
+                    ("NDVI greenness", f"{f3(idx_b['NDVI'][r_, c_])} → {f3(idx_a['NDVI'][r_, c_])}"),
+                    ("MNDWI water (> 0 = water)", f"{f3(idx_b['MNDWI'][r_, c_])} → {f3(idx_a['MNDWI'][r_, c_])}"),
+                    ("NDCI chlorophyll", f"{f3(idx_b['NDCI'][r_, c_])} → {f3(idx_a['NDCI'][r_, c_])}"),
+                    ("FAI floating algae", f"{f3(idx_b['FAI'][r_, c_])} → {f3(idx_a['FAI'][r_, c_])}"),
+                    ("NDTI turbidity", f"{f3(idx_b['NDTI'][r_, c_])} → {f3(idx_a['NDTI'][r_, c_])}"),
+                ], columns=["Layer", "Before → after"])
+                c1, c2 = st.columns([1, 1])
+                c1.dataframe(info, width="stretch", hide_index=True)
+                if len(ponds):
+                    d = np.hypot((ponds["Lat"] - sel["lat"]) * 110.574, (ponds["Lon"] - sel["lon"]) * 101.2)
+                    if d.min() < 0.3:
+                        p_ = ponds.iloc[int(d.argmin())]
+                        c1.info(f"In or next to water body #{int(p_['ID'])}: {p_['Status']}, {p_['Area (ha)']} ha, "
+                                f"algae {p_['Algae (%)']}%.")
+                with c2:
+                    st.caption("True colour, 1 km around the point")
+                    chips([before, after], ["Before", "After"], r_, c_, ncols=2)
+        elif sel:
+            g = wkt.loads(sel["wkt"])
+            mk = G.scene_mask(g, after) & (np.isfinite(idx_a["NDVI"]) | np.isfinite(idx_b["NDVI"]))
+            st.markdown(f"#### Selected area: {mk.sum() * px / 1e4:,.1f} ha")
+            if not mk.any():
+                st.warning("The shape does not overlap the analysed area.")
+            else:
+                ha_ = lambda m_: round(m_.sum() * px / 1e4, 1)
+                pin = ponds_in(ponds, g)
+                n_alg = int(pin["Status"].isin(["Algae-covered", "Algal bloom", "Partly algae-covered"]).sum()) if len(pin) else 0
+                crop_m = mk & (crop_after > 0)
+                a1, a2, a3, a4 = st.columns(4)
+                a1.metric("Water bodies inside", len(pin), f"{n_alg} with algae", delta_color="off")
+                a2.metric("Algae area", f"{ha_(mk & np.isin(wstatus, [3, 4]))} ha")
+                a3.metric("Healthy crop", f"{100 * (crop_m & (crop_after == 5)).sum() / max(crop_m.sum(), 1):.0f}%")
+                a4.metric("Land changed", f"{ha_(mk & (lb > 0) & (la > 0) & (lb != la))} ha")
+                c1, c2 = st.columns(2)
+                c1.markdown("**Water-body surface inside**")
+                c1.dataframe(pd.DataFrame([{"Class": A.WATER_STATUS[k][0], "Area (ha)": ha_(mk & (wstatus == k))}
+                                           for k in range(1, 7) if (mk & (wstatus == k)).any()]), width="stretch", hide_index=True)
+                c2.markdown("**Crop condition inside (after)**")
+                c2.dataframe(pd.DataFrame([{"Class": A.CROP_CLASSES[k][0], "Area (ha)": ha_(mk & (crop_after == k))}
+                                           for k in range(1, 6) if (mk & (crop_after == k)).any()]), width="stretch", hide_index=True)
+                if len(pin):
+                    st.markdown("**Water bodies inside**")
+                    st.dataframe(pin, width="stretch", hide_index=True)
 
 # ---- Algae & ponds -------------------------------------------------------------
 with tabs[1]:
