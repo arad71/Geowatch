@@ -1,0 +1,525 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GeoWatch Bangladesh demo</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap">
+<style>
+/* VOICE work: a monitoring console for district fisheries and agriculture officers
+   IDEA a survey office map table: the simulated scene is the sheet, controls are the margin panel
+   PICTURE the live map canvas with base maps, overlays, AOI and pond markers, redrawn on every control
+   COLOUR white / deep river night; river blue leads, paddy green supports, signal orange for alerts
+   TYPE Hind Siliguri (Bangla-ready) for everything, weight contrast for hierarchy
+   LAYOUT laptop: header, sidebar 300px | map, results band below; phone: title, map, controls, results */
+:root{color-scheme:light dark;--bg:light-dark(#ffffff,#0b1a20);--ink:light-dark(#10232b,#e4eef0);--mute:light-dark(#53666d,#9fb3b8);--panel:light-dark(#f2f7f6,#12262d);--line:light-dark(#d5e1e0,#24414a);--river:light-dark(#0d5f7d,#59b7d6);--paddy:light-dark(#2f7d32,#7ccc6e);--alert:#e2572b;--chip:light-dark(#e6f0ef,#1a333b)}
+:root[data-theme=light]{color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0}
+body{background:var(--bg);color:var(--ink);font:16px/1.5 "Hind Siliguri",system-ui,sans-serif;overflow-x:clip}
+header{background:var(--river);color:#fff;padding:14px max(2vw,16px);display:flex;flex-wrap:wrap;gap:6px 18px;align-items:baseline}
+header h1{font-size:clamp(24px,3vw,34px);line-height:1.05;letter-spacing:-.02em;margin:0;font-weight:700}
+header p{margin:0;opacity:.92;font-size:15px}
+.badge{background:#fff;color:#0d5f7d;border-radius:999px;padding:1px 10px;font-size:13px;font-weight:600;white-space:nowrap}
+.app{display:grid;grid-template-columns:300px minmax(0,1fr);border-bottom:1px solid var(--line)}
+aside{background:var(--panel);padding:14px 16px 18px;border-right:1px solid var(--line);display:flex;flex-direction:column;gap:6px}
+aside h2{font-size:16px;margin:12px 0 2px;color:var(--river)}
+aside h2:first-child{margin-top:0}
+label{font-size:14px;color:var(--mute);display:block}
+select,input[type=text],input[type=date]{width:100%;font:inherit;font-size:16px;padding:7px 9px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--ink);min-height:40px}
+input[type=range]{width:100%;accent-color:var(--river);height:28px}
+.row{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.check{display:flex;align-items:center;gap:8px;color:var(--ink);font-size:15px;min-height:32px;cursor:pointer}
+.check input{width:18px;height:18px;accent-color:var(--river)}
+.check i{width:12px;height:12px;border-radius:3px;display:inline-block;flex:none}
+button{font:inherit;font-size:15px;border:1px solid var(--line);background:var(--bg);color:var(--ink);border-radius:8px;padding:7px 12px;min-height:40px;cursor:pointer}
+button:hover{border-color:var(--river)}
+button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid var(--river);outline-offset:1px}
+.run{background:var(--river);color:#fff;border:0;font-weight:600;font-size:17px;width:100%;margin-top:10px;min-height:46px}
+.run:disabled{opacity:.55;cursor:default}
+.hint{font-size:13px;color:var(--mute);margin:0}
+.seg{display:flex;flex-wrap:wrap;gap:4px}
+.seg button{flex:1 1 auto;padding:5px 8px;min-height:34px;font-size:14px}
+.seg button[aria-pressed=true]{background:var(--river);color:#fff;border-color:var(--river)}
+.mapwrap{position:relative;min-height:560px;background:light-dark(#e9efe9,#08141a);overflow:hidden;touch-action:none}
+#map{position:absolute;inset:0;width:100%;height:100%;cursor:grab}
+.zoom{position:absolute;top:12px;left:12px;display:flex;flex-direction:column;gap:4px}
+.zoom button{width:40px;padding:0;font-size:20px;font-weight:600;background:var(--bg)}
+.legend{position:absolute;left:12px;bottom:12px;background:color-mix(in srgb,var(--bg) 92%,transparent);border:1px solid var(--line);border-radius:10px;padding:8px 10px;font-size:13px;max-width:min(330px,70%);max-height:45%;overflow:auto}
+.legend b{display:block;font-size:13px;margin-top:4px}
+.legend button{min-height:30px;padding:2px 10px;font-size:13px;font-weight:600;width:100%;text-align:left}
+.legend.closed .lg{display:none}
+.legend span{display:inline-flex;align-items:center;gap:5px;margin:1px 10px 1px 0}
+.legend i{width:11px;height:11px;border-radius:2px;display:inline-block}
+.coords{position:absolute;right:12px;bottom:12px;background:color-mix(in srgb,var(--bg) 92%,transparent);border:1px solid var(--line);border-radius:8px;padding:3px 9px;font-size:13px;font-variant-numeric:tabular-nums}
+.scalebar{position:absolute;right:12px;bottom:46px;font-size:13px;text-align:right}
+.scalebar div{height:6px;border:2px solid var(--ink);border-top:0;margin-top:2px}
+.popup{position:absolute;background:var(--bg);border:1px solid var(--line);border-radius:10px;padding:9px 12px;font-size:14px;box-shadow:0 4px 14px #0003;pointer-events:none;width:230px;display:none}
+.popup b{font-size:15px}
+.progress{position:absolute;inset:auto 0 0 0;height:4px;background:transparent}
+.progress div{height:100%;width:0;background:var(--alert);transition:width .25s}
+.status{position:absolute;top:12px;right:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:14px;display:none}
+.results{padding:18px max(2vw,16px) 28px}
+.results h2{font-size:clamp(22px,2.4vw,30px);line-height:1.1;letter-spacing:-.02em;margin:0 0 4px}
+.lede{color:var(--mute);margin:0 0 14px}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:10px;margin-bottom:16px}
+.kpi{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
+.kpi small{display:block;color:var(--mute);font-size:13px}
+.kpi strong{font-size:clamp(22px,2.3vw,30px);line-height:1.1;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi em{font-style:normal;font-size:14px;display:block;white-space:nowrap}
+.up{color:var(--paddy)}.down{color:var(--alert)}
+.tabs{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:12px}
+.tabs button[aria-selected=true]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+.scroll{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:15px}
+th{text-align:left;font-weight:600;color:var(--mute);font-size:13px;border-bottom:1px solid var(--line);padding:6px 8px;white-space:nowrap}
+td{border-bottom:1px solid var(--line);padding:6px 8px}
+td.n,th.n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+tbody tr.click{cursor:pointer}
+tbody tr.click:hover{background:var(--chip)}
+.chip{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.chip i{width:10px;height:10px;border-radius:50%;display:inline-block}
+.notes{margin:12px 0 0;padding-left:18px;color:var(--ink)}
+.notes li{margin:3px 0}
+.two{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:22px}
+details{margin-top:18px;background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:10px 14px}
+summary{cursor:pointer;font-weight:600}
+.filters{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+.filters button{min-height:34px;padding:3px 10px;font-size:14px}
+.filters button[aria-pressed=false]{opacity:.45}
+.toast{font-size:14px;color:var(--paddy);margin-left:8px}
+@media(max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.mapwrap{order:-1;min-height:min(112vw,540px)}aside{border-right:0;border-top:1px solid var(--line)}.two{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){table{font-size:13px}th,td{padding:5px 4px}.legend{max-width:62%}}
+@media(prefers-reduced-motion:reduce){.progress div{transition:none}}
+</style>
+</head>
+<body>
+<header>
+  <h1>GeoWatch Bangladesh</h1>
+  <p>Ponds, lakes, crops and land change from Sentinel-2</p>
+  <span class="badge">Demo · simulated data near Trishal, Mymensingh</span>
+</header>
+
+<div class="app">
+  <aside>
+    <h2>1 · Area of interest</h2>
+    <label for="method">Select area by</label>
+    <select id="method">
+      <option value="admin">Administrative area</option>
+      <option value="place">Known place</option>
+      <option value="search">Search place name</option>
+      <option value="circle">Circle (click map for centre)</option>
+      <option value="poly">Polygon from points (click map)</option>
+    </select>
+    <div id="m-admin">
+      <label for="div">Division</label><select id="div"></select>
+      <label for="dist">District (zila)</label><select id="dist"></select>
+      <label for="upz">Upazila / thana</label><select id="upz"></select>
+      <p class="hint" id="adminNote"></p>
+    </div>
+    <div id="m-place" hidden>
+      <label for="place">Place</label><select id="place"></select>
+    </div>
+    <div id="m-search" hidden>
+      <label for="q">Place name</label><input id="q" type="text" placeholder="Try: beel, pond, bazaar" autocomplete="off">
+      <div id="qres" class="seg" style="margin-top:6px"></div>
+    </div>
+    <div id="m-circle" hidden><p class="hint" id="circleTxt">Click the map to set the centre.</p></div>
+    <div id="m-poly" hidden>
+      <p class="hint" id="polyTxt">Click the map to add corners in order (3 or more).</p>
+      <div class="row"><button id="undo">Undo last</button><button id="clear">Clear</button></div>
+    </div>
+    <div id="radiusBox" hidden>
+      <label for="radius">Radius: <span id="rv">1.5</span> km</label>
+      <input id="radius" type="range" min="0.2" max="3" step="0.1" value="1.5">
+    </div>
+    <p class="hint" id="aoiInfo"></p>
+
+    <h2>2 · Time periods</h2>
+    <div class="row">
+      <div><label for="b1">Before</label><input id="b1" type="date" value="2025-01-01"></div>
+      <div><label for="a1">After</label><input id="a1" type="date" value="2026-01-01"></div>
+    </div>
+    <label for="cloud">Max cloud cover: <span id="cv">40</span>%</label>
+    <input id="cloud" type="range" min="5" max="80" value="40">
+    <p class="hint">Each date starts a 60-day window. Dry season (Nov–Mar) gives the clearest images.</p>
+
+    <h2>3 · Map layers</h2>
+    <label>Base map</label>
+    <div class="seg" id="bases">
+      <button data-b="satA" aria-pressed="true">Satellite after</button>
+      <button data-b="satB" aria-pressed="false">Satellite before</button>
+      <button data-b="street" aria-pressed="false">Street map</button>
+      <button data-b="none" aria-pressed="false">Plain</button>
+    </div>
+    <div id="overlays"></div>
+    <label for="op">Overlay opacity: <span id="ov">75</span>%</label>
+    <input id="op" type="range" min="10" max="100" value="75">
+    <button class="run" id="run">▶ Run analysis</button>
+  </aside>
+
+  <div class="mapwrap" id="wrap">
+    <canvas id="map" aria-label="Map of the simulated area with selected layers"></canvas>
+    <div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit area" style="font-size:14px">Fit</button></div>
+    <div class="status" id="status"></div>
+    <div class="legend" id="legend"></div>
+    <div class="scalebar" id="scale"></div>
+    <div class="coords" id="coords">Lat, Lon: –</div>
+    <div class="popup" id="popup"></div>
+    <div class="progress"><div id="bar"></div></div>
+  </div>
+</div>
+
+<section class="results" id="results">
+  <h2 id="headline">Running analysis…</h2>
+  <p class="lede" id="lede"></p>
+  <div class="kpis" id="kpis"></div>
+  <div class="tabs" role="tablist" id="tabs">
+    <button role="tab" data-t="ponds" aria-selected="true">Algae &amp; ponds</button>
+    <button role="tab" data-t="lake" aria-selected="false">Lake condition</button>
+    <button role="tab" data-t="crop" aria-selected="false">Crop condition</button>
+    <button role="tab" data-t="land" aria-selected="false">Land change</button>
+  </div>
+  <div id="panel"></div>
+  <details>
+    <summary>How the system detects algae-covered ponds</summary>
+    <p>A pond covered by algae, duckweed or water hyacinth looks green like a field, so a water index alone misses it. GeoWatch first finds where water normally is: water in either period, or in at least 60% of observations since 1984 (JRC Global Surface Water). Inside that extent it labels each pixel: clear water, turbid water (NDTI &gt; 0), algal bloom in water (NDCI ≥ 0.10 or FAI ≥ 0.02), covered by floating algae or weeds (NDVI ≥ 0.25 with low SWIR because water lies underneath), vegetated land (green with dry-land SWIR, meaning infilled or cropped) or dried bed. Connected pixels form one pond, which is called algae-covered when at least half its surface is covered.</p>
+    <p class="hint">This demo uses a simulated 6 × 6 km scene at 20 m pixels. The full app downloads real Sentinel-2 imagery for any area in Bangladesh.</p>
+  </details>
+</section>
+
+<script>
+{
+const N = 300, PXM = 20, LAT0 = 24.61, LON0 = 90.36;
+const toLat = y => LAT0 - y * PXM / 110574, toLon = x => LON0 + x * PXM / 101180;
+const fromLat = la => (LAT0 - la) * 110574 / PXM, fromLon = lo => (lo - LON0) * 101180 / PXM;
+const HA = PXM * PXM / 1e4;
+
+/* ---------- simulated scene ---------- */
+let seed = 7;
+const rnd = () => { seed = seed * 16807 % 2147483647; return (seed - 1) / 2147483646; };
+const gauss = () => Math.sqrt(-2 * Math.log(rnd() || 1e-9)) * Math.cos(2 * Math.PI * rnd());
+const T = { FIELD: 0, EDGE: 1, TOWN: 2, WATER: 3, BLOOM: 4, MUDDY: 5, FLOAT: 6, BARE: 7 };
+const isW = t => t === T.WATER || t === T.BLOOM || t === T.MUDDY;
+const lake = (y, x, r) => { const cy = 99, cx = 204, a = Math.atan2(y - cy, x - cx);
+  return ((y - cy) / (r * .75)) ** 2 + ((x - cx) / r) ** 2 < 1 + .08 * Math.sin(a * 5); };
+const S = { W: T.WATER, M: T.MUDDY, F: T.FLOAT, A: T.BLOOM, B: T.BARE };
+const PONDS = [[40,40,4,'W','W'],[60,110,5,'W','W'],[150,60,4,'W','W'],[200,140,6,'W','M'],[230,250,5,'W','W'],
+  [120,115,5,'W','F'],[180,200,6,'W','F'],[250,120,4,'W','F'],[20,285,5,'W','F'],[160,270,5,'F','F'],
+  [270,180,4,'F','F'],[195,20,6,'W','A'],[130,30,5,'W','B'],[270,270,4,'W','A']];
+const hb = [], ha = [];
+for (let f = 0; f < 100; f++) { hb[f] = .4 + .6 * rnd(); ha[f] = Math.min(1, Math.max(0, hb[f] - .15 + .3 * gauss())); }
+const K = N * N;
+const tB = new Uint8Array(K), tA = new Uint8Array(K), occ = new Uint8Array(K);
+const nB = new Float32Array(K), nA = new Float32Array(K), hB = new Float32Array(K), hA = new Float32Array(K);
+for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+  const i = y * N + x, f = Math.floor(y / 30) * 10 + Math.floor(x / 30);
+  const edge = y % 30 < 1.5 || x % 30 < 1.5, d2 = (y - 240) ** 2 + (x - 60) ** 2;
+  nB[i] = gauss(); nA[i] = gauss();
+  hB[i] = Math.min(1, Math.max(0, hb[f] + .07 * gauss())); hA[i] = Math.min(1, Math.max(0, ha[f] + .07 * gauss()));
+  for (const [arr, lr, tr, after] of [[tB, 72, 21, false], [tA, 54, 33, true]]) {
+    let t = edge ? T.EDGE : T.FIELD;
+    if (d2 < tr * tr) t = T.TOWN;
+    if (lake(y, x, lr)) {
+      t = after ? T.BLOOM : T.WATER;
+      if (!lake(y, x, lr * .9)) t = T.MUDDY;
+      if (after && x > 222 && y < 90) t = T.FLOAT;
+    }
+    for (const p of PONDS) if ((y - p[0]) ** 2 + (x - p[1]) ** 2 <= p[2] ** 2) t = S[after ? p[4] : p[3]];
+    arr[i] = t;
+  }
+  occ[i] = lake(y, x, 66) || PONDS.some(p => (y - p[0]) ** 2 + (x - p[1]) ** 2 <= p[2] ** 2) ? 1 : 0;
+}
+const ndviOf = (t, h, n) => (t === T.FIELD ? .12 + .72 * h : [0, .14, .08, -.42, -.05, -.3, .78, .12][t]) + .03 * n;
+const ndB = new Float32Array(K), ndA = new Float32Array(K);
+for (let i = 0; i < K; i++) { ndB[i] = ndviOf(tB[i], hB[i], nB[i]); ndA[i] = ndviOf(tA[i], hA[i], nA[i]); }
+
+/* derived classes */
+const WS = [["Not a water body",null],["Clear open water","#1f6fd1"],["Turbid water","#b08a4e"],["Algal bloom in water","#86d43f"],["Covered by floating algae / weeds","#00a86b"],["Now vegetated land (infilled / crop)","#d8c25a"],["Dried / bare bed","#e8452c"]];
+const CC = [["Not cropland",null],["Bare / fallow","#a0522d"],["Severely stressed","#e8452c"],["Stressed","#f5a623"],["Moderate","#d4e157"],["Healthy","#2e7d32"]];
+const LC = [["No data",null],["Water","#1f6fd1"],["Bare / built-up","#c9a26b"],["Sparse vegetation","#c6e07a"],["Dense vegetation","#2e8b3a"]];
+const PC = {"Algae-covered":"#00a86b","Algal bloom":"#86d43f","Partly algae-covered":"#f5a623","Dried / infilled":"#e8452c","Turbid":"#b08a4e","Clear":"#1f6fd1"};
+const ext = new Uint8Array(K), ws = new Uint8Array(K), cB = new Uint8Array(K), cA = new Uint8Array(K), lB = new Uint8Array(K), lA = new Uint8Array(K);
+const cropClass = v => v < .15 ? 1 : v < .3 ? 2 : v < .45 ? 3 : v < .6 ? 4 : 5;
+const landClass = (t, v) => isW(t) ? 1 : v >= .5 ? 4 : v >= .2 ? 3 : 2;
+for (let i = 0; i < K; i++) {
+  ext[i] = isW(tB[i]) || isW(tA[i]) || occ[i] ? 1 : 0;
+  if (ext[i]) { const t = tA[i];
+    ws[i] = t === T.WATER ? 1 : t === T.MUDDY ? 2 : t === T.BLOOM ? 3 : t === T.FLOAT ? 4 : ndA[i] >= .25 ? 5 : 6; }
+  const crop = !ext[i] && tA[i] !== T.TOWN && tB[i] !== T.TOWN;
+  if (crop) { cB[i] = cropClass(ndB[i]); cA[i] = cropClass(ndA[i]); }
+  lB[i] = landClass(tB[i], ndB[i]); lA[i] = landClass(tA[i], ndA[i]);
+}
+
+/* ---------- admin + places (demo geometry in scene pixels) ---------- */
+const TRISHAL = [[18,14],[120,4],[200,12],[294,30],[290,120],[296,200],[270,292],[150,296],[60,282],[10,240],[4,130]];
+const NEIGH = [{n:"Muktagachha",p:[[18,14],[4,130],[-60,140],[-60,-40],[60,-40]]},{n:"Fulbaria",p:[[10,240],[60,282],[40,350],[-60,350],[-60,140],[4,130]]},
+  {n:"Bhaluka",p:[[60,282],[150,296],[270,292],[300,360],[40,350]]},{n:"Gafargaon",p:[[294,30],[360,20],[360,330],[300,360],[270,292],[296,200],[290,120]]},{n:"Mymensingh Sadar",p:[[18,14],[60,-40],[360,-40],[360,20],[294,30],[200,12],[120,4]]}];
+const DIVS = {Mymensingh:{Mymensingh:["Trishal","Bhaluka","Fulbaria","Gafargaon","Muktagachha","Mymensingh Sadar","Phulpur","Gouripur"],Jamalpur:["Jamalpur Sadar","Islampur","Madarganj"],Netrokona:["Netrokona Sadar","Kendua","Mohanganj"],Sherpur:["Sherpur Sadar","Nalitabari","Sreebardi"]},
+  Dhaka:{Dhaka:["Dhanmondi","Savar","Dhamrai"],Gazipur:["Sreepur","Kapasia","Kaliakair"]},Chattogram:{Chattogram:["Anwara","Hathazari"],"Cox's Bazar":["Teknaf","Ukhia"]},
+  Sylhet:{Sunamganj:["Tahirpur","Dharmapasha"],Maulvibazar:["Sreemangal","Barlekha"]},Khulna:{Khulna:["Paikgachha","Dacope"],Satkhira:["Shyamnagar","Kaliganj"]},
+  Rajshahi:{Rajshahi:["Godagari","Paba"],Bogura:["Sherpur","Shibganj"]},Rangpur:{Rangpur:["Pirganj","Mithapukur"],Kurigram:["Rajarhat","Chilmari"]},Barishal:{Barishal:["Babuganj","Wazirpur"],Bhola:["Char Fasson","Lalmohan"]}};
+const PLACES = {"Beel (north-east)":[99,204,2.2],"Fish-pond cluster (centre)":[175,180,1.6],"Pond cluster (west)":[150,55,1.8],"Bazaar town (south-west)":[240,60,1.0],"Crop fields (north-west)":[60,80,1.5]};
+const pip = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+  const [yi, xi] = P[i], [yj, xj] = P[j]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
+
+/* ---------- state ---------- */
+const $ = id => document.getElementById(id);
+const st = { method: "admin", base: "satA", ov: { bounds: true, water: true, ponds: true, crop: false, land: false, ndvi: false, dndvi: false },
+  opacity: .75, circle: [175, 180], radius: 1.5, pts: [], analysed: false, res: null, tab: "ponds", filter: new Set(Object.keys(PC)), sel: null };
+const OVS = [["bounds","Upazila boundaries","#ffd400"],["water","Water-body status / algae","#00a86b"],["ponds","Pond markers","#1f6fd1"],["crop","Crop condition","#2e7d32"],["land","Land change (new class)","#c9a26b"],["ndvi","NDVI (greenness) after","#91cf60"],["dndvi","NDVI change","#c51b7d"]];
+$("overlays").innerHTML = OVS.map(([k, n, c]) => `<label class="check"><input type="checkbox" id="ov-${k}" ${st.ov[k] ? "checked" : ""}><i style="background:${c}"></i>${n}</label>`).join("");
+
+function aoiGeom() {
+  if (st.method === "admin") return { kind: "poly", p: TRISHAL };
+  if (st.method === "poly") return st.pts.length >= 3 ? { kind: "poly", p: st.pts } : null;
+  if (st.method === "circle" || st.method === "place" || st.method === "search") return st.circle ? { kind: "circle", c: st.circle, r: st.radius * 1000 / PXM } : null;
+}
+function aoiMask(g) {
+  const m = new Uint8Array(K); if (!g) return m;
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++)
+    m[y * N + x] = g.kind === "circle" ? ((y - g.c[0]) ** 2 + (x - g.c[1]) ** 2 <= g.r * g.r ? 1 : 0) : (pip(x + .5, y + .5, g.p) ? 1 : 0);
+  return m;
+}
+
+/* ---------- layer rasters ---------- */
+const hex = h => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)];
+const lerp = (a, b, t) => a.map((v, k) => v + (b[k] - v) * t);
+function ramp(stops, v) { if (v <= stops[0][0]) return hex(stops[0][1]);
+  for (let k = 1; k < stops.length; k++) if (v <= stops[k][0]) return lerp(hex(stops[k - 1][1]), hex(stops[k][1]), (v - stops[k - 1][0]) / (stops[k][0] - stops[k - 1][0]));
+  return hex(stops[stops.length - 1][1]); }
+const NDVI_R = [[-.2,"#d73027"],[.1,"#fc8d59"],[.35,"#fee08b"],[.6,"#91cf60"],[.85,"#1a9850"]], D_R = [[-.5,"#c51b7d"],[0,"#f4f4f4"],[.5,"#4d9221"]];
+const satCol = (t, h, n) => { let c;
+  if (t === T.FIELD) c = h < .5 ? lerp([168,142,104],[122,120,76],h * 2) : lerp([122,120,76],[42,92,40],(h - .5) * 2);
+  else c = [[0],[165,142,108],[172,170,166],[44,72,86],[66,108,58],[112,106,82],[38,86,40],[168,140,104]][t];
+  return c.map(v => v * (1 + .05 * n)); };
+const cache = {};
+function raster(name) {
+  if (cache[name]) return cache[name];
+  const cv = document.createElement("canvas"); cv.width = cv.height = N;
+  const cx = cv.getContext("2d"), im = cx.createImageData(N, N), d = im.data;
+  for (let i = 0; i < K; i++) {
+    let c = null, a = 255;
+    if (name === "satA") c = satCol(tA[i], hA[i], nA[i]);
+    else if (name === "satB") c = satCol(tB[i], hB[i], nB[i]);
+    else if (name === "street") { const t = tB[i]; c = occ[i] || isW(t) ? [170,211,232] : t === T.EDGE ? [255,255,255] : t === T.TOWN ? [226,218,208] : [238,241,228];
+      if (t === T.EDGE && (Math.floor(i / N) % 90 < 2 || (i % N) % 90 < 2)) c = [252,214,112]; }
+    else if (name === "water") { const k = ws[i]; if (k) c = hex(WS[k][1]); }
+    else if (name === "crop") { const k = cA[i]; if (k) c = hex(CC[k][1]); }
+    else if (name === "land") { if (lB[i] !== lA[i]) c = hex(LC[lA[i]][1]); }
+    else if (name === "ndvi") c = ramp(NDVI_R, ndA[i]);
+    else if (name === "dndvi") c = ramp(D_R, ndA[i] - ndB[i]);
+    if (!c) { a = 0; c = [0, 0, 0]; }
+    d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = a;
+  }
+  cx.putImageData(im, 0, 0); return cache[name] = cv;
+}
+
+/* ---------- map drawing ---------- */
+const cvs = $("map"), ctx = cvs.getContext("2d"), wrap = $("wrap");
+let W = 0, H = 0, dpr = 1, sc = 1, ox = 0, oy = 0;
+function fit() { sc = Math.min(W, H) / N * .96; ox = (W - N * sc) / 2; oy = (H - N * sc) / 2; }
+function resize() { const r = wrap.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
+  W = r.width; H = r.height; cvs.width = W * dpr; cvs.height = H * dpr; if (!st.touched) fit(); draw(); }
+const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || "#0d5f7d";
+function path(P) { ctx.beginPath(); P.forEach(([y, x], k) => k ? ctx.lineTo(ox + x * sc, oy + y * sc) : ctx.moveTo(ox + x * sc, oy + y * sc)); ctx.closePath(); }
+function draw() {
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.imageSmoothingEnabled = false;
+  if (st.base !== "none") ctx.drawImage(raster(st.base), ox, oy, N * sc, N * sc);
+  else { ctx.fillStyle = css("--panel"); ctx.fillRect(ox, oy, N * sc, N * sc); }
+  ctx.globalAlpha = st.opacity;
+  if (st.analysed) for (const k of ["ndvi", "dndvi", "crop", "land", "water"]) if (st.ov[k]) ctx.drawImage(raster(k), ox, oy, N * sc, N * sc);
+  ctx.globalAlpha = 1;
+  if (st.ov.bounds) { ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, N * sc, N * sc); ctx.clip();
+    ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = "#ffd400";
+    for (const nb of NEIGH) { path(nb.p); ctx.stroke(); }
+    ctx.setLineDash([]); ctx.lineWidth = 2.5; path(TRISHAL); ctx.stroke();
+    ctx.font = "600 14px 'Hind Siliguri', sans-serif"; ctx.fillStyle = "#fff"; ctx.strokeStyle = "#0008"; ctx.lineWidth = 3;
+    const lab = (t, y, x) => { ctx.strokeText(t, ox + x * sc, oy + y * sc); ctx.fillText(t, ox + x * sc, oy + y * sc); };
+    lab("Trishal", 26, 30); ctx.restore(); }
+  const g = aoiGeom();
+  if (g) { ctx.lineWidth = 3; ctx.strokeStyle = "#00e5ff"; ctx.fillStyle = "#00e5ff14";
+    if (g.kind === "circle") { ctx.beginPath(); ctx.arc(ox + g.c[1] * sc, oy + g.c[0] * sc, g.r * sc, 0, 7); }
+    else path(g.p);
+    if (st.method !== "admin") ctx.fill(); ctx.stroke(); }
+  if (st.method === "poly") for (const [y, x] of st.pts) { ctx.beginPath(); ctx.arc(ox + x * sc, oy + y * sc, 5, 0, 7); ctx.fillStyle = "#00e5ff"; ctx.fill(); }
+  if (st.analysed && st.ov.ponds && st.res) for (const p of st.res.ponds) {
+    if (!st.filter.has(p.status)) continue;
+    const r = Math.max(5, Math.min(13, 3 + Math.sqrt(p.area) * 1.4));
+    ctx.beginPath(); ctx.arc(ox + p.cx * sc, oy + p.cy * sc, r, 0, 7); ctx.fillStyle = PC[p.status]; ctx.fill();
+    ctx.lineWidth = st.sel === p.id ? 4 : 2; ctx.strokeStyle = st.sel === p.id ? "#ff2d95" : "#fff"; ctx.stroke(); }
+  const km = 1000 / PXM * sc; const nice = km > 160 ? .5 : km > 60 ? 1 : 2;
+  $("scale").innerHTML = `${nice} km<div style="width:${nice * km}px"></div>`;
+  legend();
+}
+function legend() {
+  const parts = [];
+  const blk = (t, arr) => `<b>${t}</b>` + arr.filter(x => x[1]).map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join("");
+  if (st.analysed && st.ov.water) parts.push(blk("Water-body status", WS));
+  if (st.analysed && st.ov.ponds) parts.push(blk("Pond markers", Object.entries(PC)));
+  if (st.analysed && st.ov.crop) parts.push(blk("Crop condition", CC));
+  if (st.analysed && st.ov.land) parts.push(blk("Changed to", LC));
+  if (st.analysed && st.ov.ndvi) parts.push(`<b>NDVI</b><span><i style="background:#d73027"></i>low</span><span><i style="background:#1a9850"></i>high</span>`);
+  if (st.analysed && st.ov.dndvi) parts.push(`<b>NDVI change</b><span><i style="background:#c51b7d"></i>decline</span><span><i style="background:#4d9221"></i>gain</span>`);
+  if (!st.analysed) parts.push("<b>Run the analysis to add result layers</b>");
+  const lg = $("legend"); lg.classList.toggle("closed", st.legendClosed);
+  lg.innerHTML = `<button id="lgbtn" aria-expanded="${!st.legendClosed}">Legend ${st.legendClosed ? "▸" : "▾"}</button><div class="lg">${parts.join("")}</div>`;
+}
+
+/* ---------- interaction ---------- */
+let drag = null;
+const toScene = e => { const r = cvs.getBoundingClientRect(); return [(e.clientY - r.top - oy) / sc, (e.clientX - r.left - ox) / sc]; };
+cvs.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, ox, oy, moved: false }; cvs.setPointerCapture(e.pointerId); });
+cvs.addEventListener("pointermove", e => {
+  const [y, x] = toScene(e);
+  $("coords").textContent = x >= 0 && x < N && y >= 0 && y < N ? `Lat, Lon: ${toLat(y).toFixed(5)}, ${toLon(x).toFixed(5)}` : "Lat, Lon: –";
+  if (drag) { const dx = e.clientX - drag.x, dy = e.clientY - drag.y; if (Math.abs(dx) + Math.abs(dy) > 4) drag.moved = true;
+    if (drag.moved) { st.touched = true; ox = drag.ox + dx; oy = drag.oy + dy; $("popup").style.display = "none"; draw(); } return; }
+  hover(e, y, x);
+});
+cvs.addEventListener("pointerup", e => { const d = drag; drag = null; if (!d || d.moved) return;
+  const [y, x] = toScene(e); if (x < 0 || x >= N || y < 0 || y >= N) return;
+  if (st.method === "circle") { st.circle = [y, x]; aoiChanged(); }
+  else if (st.method === "poly") { st.pts.push([y, x]); aoiChanged(); }
+  else { const p = pondAt(e); if (p) select(p.id, false); } });
+cvs.addEventListener("wheel", e => { e.preventDefault(); const r = cvs.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : .8, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
+function zoomAt(f, px, py) { st.touched = true; const ns = Math.max(Math.min(W, H) / N * .5, Math.min(sc * f, 40)); f = ns / sc; ox = px - (px - ox) * f; oy = py - (py - oy) * f; sc = ns; $("popup").style.display = "none"; draw(); }
+$("zin").onclick = () => zoomAt(1.4, W / 2, H / 2); $("zout").onclick = () => zoomAt(1 / 1.4, W / 2, H / 2); $("zfit").onclick = () => { fit(); draw(); };
+function pondAt(e) { if (!st.res || !st.ov.ponds || !st.analysed) return null; const r = cvs.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  return st.res.ponds.find(p => st.filter.has(p.status) && (ox + p.cx * sc - mx) ** 2 + (oy + p.cy * sc - my) ** 2 < 14 ** 2); }
+function showPopup(p) { const el = $("popup");
+  el.innerHTML = `<b>Water body ${p.id}: ${p.status}</b><br>${p.area.toFixed(2)} ha · algae ${p.algae.toFixed(0)}%<br>Covered ${p.cov.toFixed(0)}% · bloom ${p.bloom.toFixed(0)}% · open ${p.open.toFixed(0)}%<br>${toLat(p.cy).toFixed(5)}, ${toLon(p.cx).toFixed(5)}`;
+  let x = ox + p.cx * sc + 14, y = oy + p.cy * sc - 20; if (x + 240 > W) x -= 268; y = Math.max(8, Math.min(H - 110, y));
+  el.style.left = x + "px"; el.style.top = y + "px"; el.style.display = "block"; }
+function hover(e) { const p = pondAt(e); cvs.style.cursor = p ? "pointer" : st.method === "circle" || st.method === "poly" ? "crosshair" : "grab";
+  if (p) showPopup(p); else if (!st.sel) $("popup").style.display = "none"; }
+function select(id, fly) { st.sel = id; const p = st.res.ponds.find(q => q.id === id); if (!p) return;
+  if (fly) { sc = Math.max(sc, Math.min(W, H) / 80); ox = W / 2 - p.cx * sc; oy = H / 2 - p.cy * sc; }
+  draw(); showPopup(p); if (fly) wrap.scrollIntoView({ behavior: "smooth", block: "center" }); }
+
+/* ---------- sidebar ---------- */
+const opts = (el, arr, v) => { el.innerHTML = arr.map(a => `<option${a === v ? " selected" : ""}>${a}</option>`).join(""); };
+function fillAdmin(level) {
+  if (level <= 0) opts($("div"), Object.keys(DIVS), "Mymensingh");
+  if (level <= 1) opts($("dist"), Object.keys(DIVS[$("div").value]), "Mymensingh");
+  if (level <= 2) opts($("upz"), DIVS[$("div").value][$("dist").value], "Trishal");
+  $("adminNote").textContent = $("upz").value === "Trishal" ? "Upazila boundary shown in cyan on the map." : "The demo data covers Trishal only, so its area is used. The full app has all 544 upazilas.";
+}
+fillAdmin(0);
+["div", "dist", "upz"].forEach((id, k) => $(id).onchange = () => { fillAdmin(k + 1); aoiChanged(); });
+opts($("place"), Object.keys(PLACES), "Fish-pond cluster (centre)");
+function usePlace(name) { const [y, x, r] = PLACES[name]; st.circle = [y, x]; st.radius = r; $("radius").value = r; $("rv").textContent = r; aoiChanged(); }
+$("place").onchange = () => usePlace($("place").value);
+$("q").oninput = () => { const q = $("q").value.trim().toLowerCase();
+  const hits = q ? Object.keys(PLACES).filter(n => n.toLowerCase().includes(q)) : [];
+  $("qres").innerHTML = hits.length ? hits.map(h => `<button data-p="${h}">${h}</button>`).join("") : q ? '<p class="hint">No match in the demo area.</p>' : ""; };
+$("qres").onclick = e => { const b = e.target.closest("button"); if (b) usePlace(b.dataset.p); };
+$("method").onchange = () => { st.method = $("method").value;
+  for (const m of ["admin", "place", "search", "circle", "poly"]) $("m-" + m).hidden = m !== st.method;
+  $("radiusBox").hidden = !["place", "search", "circle"].includes(st.method);
+  if (st.method === "place") usePlace($("place").value); else aoiChanged(); };
+$("radius").oninput = () => { st.radius = +$("radius").value; $("rv").textContent = st.radius; aoiChanged(); };
+$("undo").onclick = () => { st.pts.pop(); aoiChanged(); }; $("clear").onclick = () => { st.pts = []; aoiChanged(); };
+$("cloud").oninput = () => $("cv").textContent = $("cloud").value;
+$("op").oninput = () => { st.opacity = $("op").value / 100; $("ov").textContent = $("op").value; draw(); };
+$("bases").onclick = e => { const b = e.target.closest("button"); if (!b) return; st.base = b.dataset.b;
+  for (const x of $("bases").children) x.setAttribute("aria-pressed", x === b); draw(); };
+$("overlays").onchange = e => { st.ov[e.target.id.slice(3)] = e.target.checked; draw(); };
+function aoiChanged() {
+  const g = aoiGeom(), m = aoiMask(g); let n = 0; for (let i = 0; i < K; i++) n += m[i];
+  $("aoiInfo").textContent = g ? `Area: ${(n * PXM * PXM / 1e6).toFixed(1)} km² · 20 m pixels` : "No area yet.";
+  if (st.method === "circle") $("circleTxt").textContent = `Centre ${toLat(st.circle[0]).toFixed(4)}, ${toLon(st.circle[1]).toFixed(4)}. Click the map to move it.`;
+  if (st.method === "poly") $("polyTxt").textContent = `${st.pts.length} corners. Click the map to add more (3 or more).`;
+  $("run").disabled = !g || n < 20; $("run").textContent = st.analysed ? "▶ Re-run analysis for this area" : "▶ Run analysis"; draw();
+}
+
+/* ---------- analysis ---------- */
+function analyse() {
+  const m = aoiMask(aoiGeom()), cnt = (arr, k) => { let n = 0; for (let i = 0; i < K; i++) if (m[i] && arr[i] === k) n++; return n; };
+  const lab = new Int32Array(K), ponds = []; let id = 0;
+  for (let i = 0; i < K; i++) { if (!m[i] || !ws[i] || lab[i]) continue;
+    id++; const q = [i], c = [0, 0, 0, 0, 0, 0, 0]; lab[i] = id; let sx = 0, sy = 0, n = 0;
+    while (q.length) { const j = q.pop(), y = j / N | 0, x = j % N; c[ws[j]]++; sx += x; sy += y; n++;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx, k = yy * N + xx;
+        if (yy >= 0 && yy < N && xx >= 0 && xx < N && m[k] && ws[k] && !lab[k]) { lab[k] = id; q.push(k); } } }
+    if (n < 3) continue;
+    const pc = c.map(v => 100 * v / n), algae = pc[3] + pc[4];
+    const status = pc[4] >= 50 ? "Algae-covered" : pc[3] >= 50 ? "Algal bloom" : algae >= 20 ? "Partly algae-covered" : pc[5] + pc[6] >= 50 ? "Dried / infilled" : pc[2] >= 50 ? "Turbid" : "Clear";
+    ponds.push({ status, area: n * HA, algae, cov: pc[4], bloom: pc[3], open: pc[1] + pc[2] + pc[3], dry: pc[5] + pc[6], cx: sx / n + .5, cy: sy / n + .5 }); }
+  ponds.sort((a, b) => b.algae - a.algae || b.area - a.area).forEach((p, k) => p.id = k + 1);
+  let wb = 0, wa = 0, lost = 0, gained = 0, crop = 0, cropB = 0, sB = 0, sA = 0, changed = 0, valid = 0; const tr = {};
+  for (let i = 0; i < K; i++) { if (!m[i]) continue; valid++;
+    const a = isW(tB[i]), b = isW(tA[i]); wb += a; wa += b; lost += a && !b; gained += !a && b;
+    if (cA[i]) { crop++; sA += ndA[i]; } if (cB[i]) { cropB++; sB += ndB[i]; }
+    if (lB[i] !== lA[i]) { changed++; const key = lB[i] + ">" + lA[i]; tr[key] = (tr[key] || 0) + 1; } }
+  const wsCount = WS.map((_, k) => cnt(ws, k)), cbC = CC.map((_, k) => cnt(cB, k)), caC = CC.map((_, k) => cnt(cA, k));
+  const lbC = LC.map((_, k) => cnt(lB, k)), laC = LC.map((_, k) => cnt(lA, k));
+  return { ponds, wb, wa, lost, gained, crop, cropB, mB: sB / Math.max(cropB, 1), mA: sA / Math.max(crop, 1), changed, valid, tr, wsCount, cbC, caC, lbC, laC };
+}
+const f1 = v => v.toLocaleString("en", { maximumFractionDigits: 1, minimumFractionDigits: 1 });
+const kpi = (label, v, d, good) => `<div class="kpi"><small>${label}</small><strong>${v}</strong>${d == null ? "" : `<em class="${good ? "up" : "down"}">${d}</em>`}</div>`;
+function render() {
+  const r = st.res, alg = r.ponds.filter(p => ["Algae-covered", "Algal bloom", "Partly algae-covered"].includes(p.status));
+  const cov = r.ponds.filter(p => p.status === "Algae-covered").length;
+  const algaeHa = (r.wsCount[3] + r.wsCount[4]) * HA, wchg = 100 * (r.wa - r.wb) / Math.max(r.wb, 1);
+  const hB = 100 * r.cbC[5] / Math.max(r.cropB, 1), hA = 100 * r.caC[5] / Math.max(r.crop, 1);
+  $("headline").textContent = r.ponds.length ? `${alg.length} of ${r.ponds.length} water bodies have algae; ${cov} are fully covered` : "No water bodies in this area";
+  $("lede").textContent = `Sentinel-2 composites ${$("b1").value} and ${$("a1").value} (simulated) · area ${f1(r.valid * PXM * PXM / 1e6)} km² · max cloud ${$("cloud").value}%`;
+  $("kpis").innerHTML = kpi("Water bodies found", r.ponds.length) + kpi("With algae or weeds", alg.length) + kpi("Algae area", `${f1(algaeHa)} ha`)
+    + kpi("Open water area", `${f1(r.wa * HA)} ha`, `${wchg >= 0 ? "+" : ""}${wchg.toFixed(0)}%`, wchg >= 0)
+    + kpi("Healthy crop", `${hA.toFixed(0)}%`, `${(hA - hB).toFixed(0)} pts`, hA >= hB) + kpi("Land changed", `${f1(r.changed * HA)} ha`);
+  tab();
+}
+function table(heads, rows, numeric) { return `<div class="scroll"><table><thead><tr>${heads.map((h, k) => `<th class="${numeric(k) ? "n" : ""}">${h}</th>`).join("")}</tr></thead><tbody>${rows.join("")}</tbody></table></div>`; }
+const classTable = (L, b, a, totB, totA) => table(["Class", "Before (ha)", "Before %", "After (ha)", "After %"],
+  L.map((x, k) => k ? `<tr><td><span class="chip"><i style="background:${x[1]}"></i>${x[0]}</span></td><td class="n">${f1(b[k] * HA)}</td><td class="n">${(100 * b[k] / Math.max(totB, 1)).toFixed(1)}</td><td class="n">${f1(a[k] * HA)}</td><td class="n">${(100 * a[k] / Math.max(totA, 1)).toFixed(1)}</td></tr>` : "").filter(Boolean), k => k > 0);
+function tab() {
+  const r = st.res; let h = "";
+  for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.t === st.tab);
+  if (st.tab === "ponds") {
+    const rows = r.ponds.filter(p => st.filter.has(p.status)).map(p => `<tr class="click" data-id="${p.id}"><td class="n">${p.id}</td><td><span class="chip"><i style="background:${PC[p.status]}"></i>${p.status}</span></td><td class="n">${p.area.toFixed(2)}</td><td class="n">${p.algae.toFixed(0)}</td><td class="n">${p.cov.toFixed(0)}</td><td class="n">${p.bloom.toFixed(0)}</td><td class="n">${p.open.toFixed(0)}</td><td class="n">${toLat(p.cy).toFixed(5)}</td><td class="n">${toLon(p.cx).toFixed(5)}</td></tr>`);
+    h = `<div class="filters">${Object.entries(PC).map(([k, c]) => `<button data-f="${k}" aria-pressed="${st.filter.has(k)}"><span class="chip"><i style="background:${c}"></i>${k} (${r.ponds.filter(p => p.status === k).length})</span></button>`).join("")}</div>`
+      + table(["#", "Status", "Area (ha)", "Algae %", "Covered %", "Bloom %", "Open %", "Lat", "Lon"], rows, k => k !== 1)
+      + `<p class="hint" style="margin-top:8px">Click a row to find the pond on the map. <button id="copy">Copy table as CSV</button><span class="toast" id="toast"></span></p>`;
+  } else if (st.tab === "lake") {
+    const totW = r.wsCount.slice(1).reduce((a, b) => a + b, 0);
+    h = `<div class="two"><div>${table(["Water-body surface (after)", "Area (ha)", "Share %"], WS.map((x, k) => k ? `<tr><td><span class="chip"><i style="background:${x[1]}"></i>${x[0]}</span></td><td class="n">${f1(r.wsCount[k] * HA)}</td><td class="n">${(100 * r.wsCount[k] / Math.max(totW, 1)).toFixed(1)}</td></tr>` : "").filter(Boolean), k => k > 0)}</div>
+      <div>${table(["Shoreline", "Area (ha)"], [`<tr><td>Open water before</td><td class="n">${f1(r.wb * HA)}</td></tr>`, `<tr><td>Open water after</td><td class="n">${f1(r.wa * HA)}</td></tr>`, `<tr><td>Water lost (dried, covered or infilled)</td><td class="n">${f1(r.lost * HA)}</td></tr>`, `<tr><td>Water gained</td><td class="n">${f1(r.gained * HA)}</td></tr>`], k => k > 0)}
+      <ul class="notes"><li>Open water ${r.wa < r.wb ? "shrank" : "grew"} by ${Math.abs(100 * (r.wa - r.wb) / Math.max(r.wb, 1)).toFixed(0)}%. In the beel this comes from drawdown and a floating mat on its north-east side.</li><li>${f1(r.wsCount[3] * HA)} ha of open water shows a chlorophyll bloom (NDCI ≥ 0.10).</li></ul></div></div>`;
+  } else if (st.tab === "crop") {
+    const d = r.mA - r.mB;
+    h = `<div class="two"><div>${classTable(CC, r.cbC, r.caC, r.cropB, r.crop)}</div><ul class="notes"><li>Mean NDVI of cropland went from ${r.mB.toFixed(2)} to ${r.mA.toFixed(2)} (${d >= 0 ? "+" : ""}${d.toFixed(2)}).</li><li>${(100 * (r.caC[2] + r.caC[3]) / Math.max(r.crop, 1)).toFixed(0)}% of cropland is stressed in the after image. Check irrigation and pests in the red and orange fields.</li><li>Ponds, lakes and the bazaar are excluded from the crop statistics.</li></ul></div>`;
+  } else {
+    const top = Object.entries(r.tr).sort((a, b) => b[1] - a[1]).slice(0, 4);
+    h = `<div class="two"><div>${classTable(LC, r.lbC, r.laC, r.valid, r.valid)}</div><div>${table(["Largest changes", "Area (ha)"], top.map(([k, v]) => { const [a, b] = k.split(">").map(Number); return `<tr><td>${LC[a][0]} → ${LC[b][0]}</td><td class="n">${f1(v * HA)}</td></tr>`; }), k => k > 0)}
+      <p class="hint" style="margin-top:8px">Compare the same season in both years, or harvest and green-up also count as change.</p></div></div>`;
+  }
+  $("panel").innerHTML = h;
+}
+$("tabs").onclick = e => { const b = e.target.closest("button"); if (b && st.res) { st.tab = b.dataset.t; tab(); } };
+$("panel").onclick = e => {
+  const f = e.target.closest("[data-f]"); if (f) { const k = f.dataset.f; st.filter.has(k) ? st.filter.delete(k) : st.filter.add(k); tab(); draw(); return; }
+  const tr = e.target.closest("tr[data-id]"); if (tr) { select(+tr.dataset.id, true); return; }
+  if (e.target.id === "copy") { const csv = ["id,status,area_ha,algae_pct,covered_pct,bloom_pct,open_pct,lat,lon", ...st.res.ponds.map(p => [p.id, p.status, p.area.toFixed(2), p.algae.toFixed(1), p.cov.toFixed(1), p.bloom.toFixed(1), p.open.toFixed(1), toLat(p.cy).toFixed(5), toLon(p.cx).toFixed(5)].join(","))].join("\n");
+    navigator.clipboard?.writeText(csv).then(() => $("toast").textContent = "Copied", () => $("toast").textContent = "Copy was blocked by the browser"); }
+};
+const STEPS = ["Searching Sentinel-2 scenes… 7 found", "Masking clouds with the SCL band", "Building median composites", "Loading JRC historic water and WorldCover", "Computing NDVI, MNDWI, NDCI, FAI", "Detecting water bodies and algae", "Classifying crops and land change"];
+function run(instant) {
+  $("run").disabled = true; st.sel = null; $("popup").style.display = "none";
+  const fin = () => { st.res = analyse(); st.analysed = true; $("status").style.display = "none"; $("bar").style.width = "0"; render(); aoiChanged(); };
+  if (instant) return fin();
+  let k = 0; $("status").style.display = "block";
+  const tick = () => { if (k < STEPS.length) { $("status").textContent = STEPS[k]; $("bar").style.width = (100 * (k + 1) / STEPS.length) + "%"; k++; setTimeout(tick, 260); } else fin(); };
+  tick();
+}
+$("run").onclick = () => run(false);
+$("legend").onclick = e => { if (e.target.closest("#lgbtn")) { st.legendClosed = !st.legendClosed; legend(); } };
+st.legendClosed = wrap.getBoundingClientRect().width < 600;
+const ro = new ResizeObserver(resize); ro.observe(wrap);
+aoiChanged(); run(true);
+}
+</script>
+</body>
+</html>
