@@ -4,6 +4,7 @@ pandas>=2.0
 matplotlib>=3.7
 scipy>=1.10
 xarray>=2023.6
+dask[array]>=2023.6
 shapely>=2.0
 pyproj>=3.5
 affine>=2.4

@@ -60,7 +60,7 @@ button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid 
 .popup b{font-size:15px}
 .progress{position:absolute;inset:auto 0 0 0;height:4px;background:transparent}
 .progress div{height:100%;width:0;background:var(--alert);transition:width .25s}
-.status{position:absolute;top:12px;right:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:14px;display:none}
+.status{position:absolute;top:60px;right:12px;background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:4px 10px;font-size:14px;display:none}
 .results{padding:18px max(2vw,16px) 28px}
 .results h2{font-size:clamp(22px,2.4vw,30px);line-height:1.1;letter-spacing:-.02em;margin:0 0 4px}
 .lede{color:var(--mute);margin:0 0 14px}
@@ -90,6 +90,19 @@ summary{cursor:pointer;font-weight:600}
 .filters button{min-height:34px;padding:3px 10px;font-size:14px}
 .filters button[aria-pressed=false]{opacity:.45}
 .toast{font-size:14px;color:var(--paddy);margin-left:8px}
+.timebar{position:absolute;top:12px;left:64px;right:12px;display:flex;align-items:center;gap:10px;background:color-mix(in srgb,var(--bg) 94%,transparent);border:1px solid var(--line);border-radius:10px;padding:4px 10px}
+.timebar input{flex:1}
+.timebar b{white-space:nowrap;font-variant-numeric:tabular-nums;min-width:5.6em;font-size:15px}
+.timebar button{min-height:36px;width:44px;padding:0;font-size:16px}
+.brow{display:grid;grid-template-columns:6.5em minmax(0,1fr) 5em;gap:8px;align-items:center;font-size:14px;margin:3px 0}
+.brow .stk{display:flex;height:14px;background:var(--chip);border-radius:3px;overflow:hidden}
+.brow .n{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.chips{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px;margin-top:8px}
+.chips figure{margin:0;font-size:13px;text-align:center}
+.chips canvas{width:100%;aspect-ratio:1;border-radius:6px;display:block;border:2px solid transparent}
+.chg{display:block;width:100%;height:auto;overflow:visible}
+.chg text{font:13px 'Hind Siliguri',sans-serif;fill:var(--mute)}
+.chg .end{font-weight:600}
 @media(max-width:900px){.app{grid-template-columns:minmax(0,1fr)}.mapwrap{order:-1;min-height:min(112vw,540px)}aside{border-right:0;border-top:1px solid var(--line)}.two{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:600px){table{font-size:13px}th,td{padding:5px 4px}.legend{max-width:62%}}
 @media(prefers-reduced-motion:reduce){.progress div{transition:none}}
@@ -104,6 +117,8 @@ summary{cursor:pointer;font-weight:600}
 
 <div class="app">
   <aside>
+    <h2>Analysis</h2>
+    <div class="seg" id="modes"><button data-m="two" aria-pressed="true">Compare two dates</button><button data-m="ts" aria-pressed="false">Change over time</button></div>
     <h2>1 · Area of interest</h2>
     <label for="method">Select area by</label>
     <select id="method">
@@ -137,7 +152,15 @@ summary{cursor:pointer;font-weight:600}
     </div>
     <p class="hint" id="aoiInfo"></p>
 
-    <h2>2 · Time periods</h2>
+    <h2 id="sec2">2 · Time periods</h2>
+    <div id="sec-ts" hidden>
+      <label for="interval">One image per</label>
+      <select id="interval"><option value="q">Quarter (2023 Q1 – 2026 Q4, 16 images)</option><option value="y">Dry season (Dec–Mar), 2022–23 to 2025–26</option></select>
+      <label for="persist">A change must last: <span id="pv">2</span> periods</label>
+      <input id="persist" type="range" min="1" max="4" value="2">
+      <p class="hint">Lasting changes are flagged; one-off differences such as a single harvest or a cloudy image are ignored. Monsoon quarters (Q3) contain cloud gaps.</p>
+    </div>
+    <div id="sec-two">
     <div class="row">
       <div><label for="b1">Before</label><input id="b1" type="date" value="2025-01-01"></div>
       <div><label for="a1">After</label><input id="a1" type="date" value="2026-01-01"></div>
@@ -145,6 +168,7 @@ summary{cursor:pointer;font-weight:600}
     <label for="cloud">Max cloud cover: <span id="cv">40</span>%</label>
     <input id="cloud" type="range" min="5" max="80" value="40">
     <p class="hint">Each date starts a 60-day window. Dry season (Nov–Mar) gives the clearest images.</p>
+    </div>
 
     <h2>3 · Map layers</h2>
     <label>Base map</label>
@@ -163,6 +187,7 @@ summary{cursor:pointer;font-weight:600}
   <div class="mapwrap" id="wrap">
     <canvas id="map" aria-label="Map of the simulated area with selected layers"></canvas>
     <div class="zoom"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">−</button><button id="zfit" aria-label="Fit area" style="font-size:14px">Fit</button></div>
+    <div class="timebar" id="timebar" hidden><button id="play" aria-label="Play through periods">▶</button><input id="tslider" type="range" min="0" max="15" value="15" aria-label="Period shown"><b id="tlabel"></b></div>
     <div class="status" id="status"></div>
     <div class="legend" id="legend"></div>
     <div class="scalebar" id="scale"></div>
@@ -176,15 +201,11 @@ summary{cursor:pointer;font-weight:600}
   <h2 id="headline">Running analysis…</h2>
   <p class="lede" id="lede"></p>
   <div class="kpis" id="kpis"></div>
-  <div class="tabs" role="tablist" id="tabs">
-    <button role="tab" data-t="ponds" aria-selected="true">Algae &amp; ponds</button>
-    <button role="tab" data-t="lake" aria-selected="false">Lake condition</button>
-    <button role="tab" data-t="crop" aria-selected="false">Crop condition</button>
-    <button role="tab" data-t="land" aria-selected="false">Land change</button>
-  </div>
+  <div class="tabs" role="tablist" id="tabs"></div>
   <div id="panel"></div>
   <details>
-    <summary>How the system detects algae-covered ponds</summary>
+    <summary>How the system detects changes and algae-covered ponds</summary>
+    <p><b>Change over time.</b> One cloud-free image is built for every period (month, quarter, dry season or year). Each pixel is sorted into water, bare or built-up, vegetation, or floating algae and weeds. A pixel counts as changed when it stays different from its starting cover for the chosen number of clear periods; cloudy periods are skipped. The type of change comes from the start and end cover. If the pixel later returns to its starting cover, it counts as a temporary change, such as a flood that receded.</p>
     <p>A pond covered by algae, duckweed or water hyacinth looks green like a field, so a water index alone misses it. GeoWatch first finds where water normally is: water in either period, or in at least 60% of observations since 1984 (JRC Global Surface Water). Inside that extent it labels each pixel: clear water, turbid water (NDTI &gt; 0), algal bloom in water (NDCI ≥ 0.10 or FAI ≥ 0.02), covered by floating algae or weeds (NDVI ≥ 0.25 with low SWIR because water lies underneath), vegetated land (green with dry-land SWIR, meaning infilled or cropped) or dried bed. Connected pixels form one pond, which is called algae-covered when at least half its surface is covered.</p>
     <p class="hint">This demo uses a simulated 6 × 6 km scene at 20 m pixels. The full app downloads real Sentinel-2 imagery for any area in Bangladesh.</p>
   </details>
@@ -268,9 +289,13 @@ const pip = (x, y, P) => { let c = false; for (let i = 0, j = P.length - 1; i < 
 /* ---------- state ---------- */
 const $ = id => document.getElementById(id);
 const st = { method: "admin", base: "satA", ov: { bounds: true, water: true, ponds: true, crop: false, land: false, ndvi: false, dndvi: false },
-  opacity: .75, circle: [175, 180], radius: 1.5, pts: [], analysed: false, res: null, tab: "ponds", filter: new Set(Object.keys(PC)), sel: null };
+  opacity: .75, circle: [175, 180], radius: 1.5, pts: [], analysed: false, res: null, tab: "ponds", filter: new Set(Object.keys(PC)), sel: null,
+  mode: "two", t: 15, persist: 2, interval: "q", ts: null, tsDone: false, pt: null, tsTab: "hot", hsel: null };
+st.ov.ctype = true; st.ov.when = false; st.ov.cover = false; st.ov.hot = true;
 const OVS = [["bounds","Upazila boundaries","#ffd400"],["water","Water-body status / algae","#00a86b"],["ponds","Pond markers","#1f6fd1"],["crop","Crop condition","#2e7d32"],["land","Land change (new class)","#c9a26b"],["ndvi","NDVI (greenness) after","#91cf60"],["dndvi","NDVI change","#c51b7d"]];
-$("overlays").innerHTML = OVS.map(([k, n, c]) => `<label class="check"><input type="checkbox" id="ov-${k}" ${st.ov[k] ? "checked" : ""}><i style="background:${c}"></i>${n}</label>`).join("");
+const OVS_TS = [["bounds","Upazila boundaries","#ffd400"],["ctype","Type of change","#e8452c"],["when","When it changed","#cc4778"],["cover","Cover in the period shown","#2e8b3a"],["hot","Change hotspot markers","#1f6fd1"]];
+function buildOverlays() { $("overlays").innerHTML = (st.mode === "ts" ? OVS_TS : OVS).map(([k, n, c]) => `<label class="check"><input type="checkbox" id="ov-${k}" ${st.ov[k] ? "checked" : ""}><i style="background:${c}"></i>${n}</label>`).join(""); }
+buildOverlays();
 
 function aoiGeom() {
   if (st.method === "admin") return { kind: "poly", p: TRISHAL };
@@ -293,7 +318,7 @@ function ramp(stops, v) { if (v <= stops[0][0]) return hex(stops[0][1]);
 const NDVI_R = [[-.2,"#d73027"],[.1,"#fc8d59"],[.35,"#fee08b"],[.6,"#91cf60"],[.85,"#1a9850"]], D_R = [[-.5,"#c51b7d"],[0,"#f4f4f4"],[.5,"#4d9221"]];
 const satCol = (t, h, n) => { let c;
   if (t === T.FIELD) c = h < .5 ? lerp([168,142,104],[122,120,76],h * 2) : lerp([122,120,76],[42,92,40],(h - .5) * 2);
-  else c = [[0],[165,142,108],[172,170,166],[44,72,86],[66,108,58],[112,106,82],[38,86,40],[168,140,104]][t];
+  else c = [[0],[165,142,108],[172,170,166],[44,72,86],[66,108,58],[112,106,82],[38,86,40],[168,140,104],[28,66,30]][t];
   return c.map(v => v * (1 + .05 * n)); };
 const cache = {};
 function raster(name) {
@@ -311,6 +336,10 @@ function raster(name) {
     else if (name === "land") { if (lB[i] !== lA[i]) c = hex(LC[lA[i]][1]); }
     else if (name === "ndvi") c = ramp(NDVI_R, ndA[i]);
     else if (name === "dndvi") c = ramp(D_R, ndA[i] - ndB[i]);
+    else if (name.startsWith("rgb:")) { const t = +name.slice(4), ty = TS.type[t * K + i]; c = ty === 255 ? [236, 238, 242].map(v => v - 8 * Math.abs(TS.n[i])) : satCol(ty, TS.h[t * K + i], TS.n[(i + t * 7919) % K]); }
+    else if (name.startsWith("cov:")) { const k = coverAt(+name.slice(4), i); if (k) c = hex(COV[k][1]); }
+    else if (name === "ctype") { const k = st.ts.ctype[i]; if (k) c = hex(CHG[k][1]); }
+    else if (name === "when") { if (st.ts.ctype[i]) c = ramp(PLASMA.map((h, k) => [k / 4 * (st.ts.P.length - 1), h]), st.ts.when[i]); }
     if (!c) { a = 0; c = [0, 0, 0]; }
     d[i * 4] = c[0]; d[i * 4 + 1] = c[1]; d[i * 4 + 2] = c[2]; d[i * 4 + 3] = a;
   }
@@ -320,17 +349,20 @@ function raster(name) {
 /* ---------- map drawing ---------- */
 const cvs = $("map"), ctx = cvs.getContext("2d"), wrap = $("wrap");
 let W = 0, H = 0, dpr = 1, sc = 1, ox = 0, oy = 0;
-function fit() { sc = Math.min(W, H) / N * .96; ox = (W - N * sc) / 2; oy = (H - N * sc) / 2; }
+function fit() { const top = st.mode === "ts" ? 54 : 0; sc = Math.min(W, H - top) / N * .96; ox = (W - N * sc) / 2; oy = top + (H - top - N * sc) / 2; }
 function resize() { const r = wrap.getBoundingClientRect(); dpr = window.devicePixelRatio || 1;
   W = r.width; H = r.height; cvs.width = W * dpr; cvs.height = H * dpr; if (!st.touched) fit(); draw(); }
 const css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim() || "#0d5f7d";
 function path(P) { ctx.beginPath(); P.forEach(([y, x], k) => k ? ctx.lineTo(ox + x * sc, oy + y * sc) : ctx.moveTo(ox + x * sc, oy + y * sc)); ctx.closePath(); }
 function draw() {
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0); ctx.clearRect(0, 0, W, H); ctx.imageSmoothingEnabled = false;
-  if (st.base !== "none") ctx.drawImage(raster(st.base), ox, oy, N * sc, N * sc);
+  const baseName = st.mode === "ts" && (st.base === "satA" || st.base === "satB") ? "rgb:" + (st.base === "satA" ? curP() : periods()[0]) : st.base;
+  if (st.base !== "none") ctx.drawImage(raster(baseName), ox, oy, N * sc, N * sc);
   else { ctx.fillStyle = css("--panel"); ctx.fillRect(ox, oy, N * sc, N * sc); }
   ctx.globalAlpha = st.opacity;
-  if (st.analysed) for (const k of ["ndvi", "dndvi", "crop", "land", "water"]) if (st.ov[k]) ctx.drawImage(raster(k), ox, oy, N * sc, N * sc);
+  if (st.mode === "two" && st.analysed) for (const k of ["ndvi", "dndvi", "crop", "land", "water"]) if (st.ov[k]) ctx.drawImage(raster(k), ox, oy, N * sc, N * sc);
+  if (st.mode === "ts") { if (st.ov.cover) ctx.drawImage(raster("cov:" + curP()), ox, oy, N * sc, N * sc);
+    if (st.ts) for (const k of ["when", "ctype"]) if (st.ov[k]) ctx.drawImage(raster(k), ox, oy, N * sc, N * sc); }
   ctx.globalAlpha = 1;
   if (st.ov.bounds) { ctx.save(); ctx.beginPath(); ctx.rect(ox, oy, N * sc, N * sc); ctx.clip();
     ctx.setLineDash([6, 4]); ctx.lineWidth = 1.5; ctx.strokeStyle = "#ffd400";
@@ -345,7 +377,13 @@ function draw() {
     else path(g.p);
     if (st.method !== "admin") ctx.fill(); ctx.stroke(); }
   if (st.method === "poly") for (const [y, x] of st.pts) { ctx.beginPath(); ctx.arc(ox + x * sc, oy + y * sc, 5, 0, 7); ctx.fillStyle = "#00e5ff"; ctx.fill(); }
-  if (st.analysed && st.ov.ponds && st.res) for (const p of st.res.ponds) {
+  if (st.mode === "ts" && st.ts && st.ov.hot) for (const h of st.ts.hot) {
+    const r = Math.max(5, Math.min(13, 3 + Math.sqrt(h.area) * 1.2));
+    ctx.beginPath(); ctx.arc(ox + h.cx * sc, oy + h.cy * sc, r, 0, 7); ctx.fillStyle = CHG[h.k][1]; ctx.fill();
+    ctx.lineWidth = st.hsel === h.id ? 4 : 2; ctx.strokeStyle = st.hsel === h.id ? "#ff2d95" : "#fff"; ctx.stroke(); }
+  if (st.mode === "ts" && st.pt) { const X = ox + (st.pt[1] + .5) * sc, Y = oy + (st.pt[0] + .5) * sc;
+    ctx.strokeStyle = "#ff2d95"; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(X - 12, Y); ctx.lineTo(X + 12, Y); ctx.moveTo(X, Y - 12); ctx.lineTo(X, Y + 12); ctx.stroke(); }
+  if (st.mode === "two" && st.analysed && st.ov.ponds && st.res) for (const p of st.res.ponds) {
     if (!st.filter.has(p.status)) continue;
     const r = Math.max(5, Math.min(13, 3 + Math.sqrt(p.area) * 1.4));
     ctx.beginPath(); ctx.arc(ox + p.cx * sc, oy + p.cy * sc, r, 0, 7); ctx.fillStyle = PC[p.status]; ctx.fill();
@@ -356,6 +394,7 @@ function draw() {
 }
 function legend() {
   const parts = [];
+  if (st.mode === "ts") return legendTS();
   const blk = (t, arr) => `<b>${t}</b>` + arr.filter(x => x[1]).map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join("");
   if (st.analysed && st.ov.water) parts.push(blk("Water-body status", WS));
   if (st.analysed && st.ov.ponds) parts.push(blk("Pond markers", Object.entries(PC)));
@@ -383,6 +422,7 @@ cvs.addEventListener("pointerup", e => { const d = drag; drag = null; if (!d || 
   const [y, x] = toScene(e); if (x < 0 || x >= N || y < 0 || y >= N) return;
   if (st.method === "circle") { st.circle = [y, x]; aoiChanged(); }
   else if (st.method === "poly") { st.pts.push([y, x]); aoiChanged(); }
+  else if (st.mode === "ts") { const h = hotAt(e); if (h) selectHot(h.id, false); else if (st.ts) { st.pt = [Math.floor(y), Math.floor(x)]; st.tsTab = "point"; tab(); draw(); } }
   else { const p = pondAt(e); if (p) select(p.id, false); } });
 cvs.addEventListener("wheel", e => { e.preventDefault(); const r = cvs.getBoundingClientRect(); zoomAt(e.deltaY < 0 ? 1.25 : .8, e.clientX - r.left, e.clientY - r.top); }, { passive: false });
 function zoomAt(f, px, py) { st.touched = true; const ns = Math.max(Math.min(W, H) / N * .5, Math.min(sc * f, 40)); f = ns / sc; ox = px - (px - ox) * f; oy = py - (py - oy) * f; sc = ns; $("popup").style.display = "none"; draw(); }
@@ -393,7 +433,9 @@ function showPopup(p) { const el = $("popup");
   el.innerHTML = `<b>Water body ${p.id}: ${p.status}</b><br>${p.area.toFixed(2)} ha · algae ${p.algae.toFixed(0)}%<br>Covered ${p.cov.toFixed(0)}% · bloom ${p.bloom.toFixed(0)}% · open ${p.open.toFixed(0)}%<br>${toLat(p.cy).toFixed(5)}, ${toLon(p.cx).toFixed(5)}`;
   let x = ox + p.cx * sc + 14, y = oy + p.cy * sc - 20; if (x + 240 > W) x -= 268; y = Math.max(8, Math.min(H - 110, y));
   el.style.left = x + "px"; el.style.top = y + "px"; el.style.display = "block"; }
-function hover(e) { const p = pondAt(e); cvs.style.cursor = p ? "pointer" : st.method === "circle" || st.method === "poly" ? "crosshair" : "grab";
+function hover(e) { if (st.mode === "ts") { const h = hotAt(e); cvs.style.cursor = h ? "pointer" : st.method === "circle" || st.method === "poly" ? "crosshair" : st.ts ? "cell" : "grab";
+    if (h) showHot(h); else if (!st.hsel) $("popup").style.display = "none"; return; }
+  const p = pondAt(e); cvs.style.cursor = p ? "pointer" : st.method === "circle" || st.method === "poly" ? "crosshair" : "grab";
   if (p) showPopup(p); else if (!st.sel) $("popup").style.display = "none"; }
 function select(id, fly) { st.sel = id; const p = st.res.ponds.find(q => q.id === id); if (!p) return;
   if (fly) { sc = Math.max(sc, Math.min(W, H) / 80); ox = W / 2 - p.cx * sc; oy = H / 2 - p.cy * sc; }
@@ -476,8 +518,9 @@ function table(heads, rows, numeric) { return `<div class="scroll"><table><thead
 const classTable = (L, b, a, totB, totA) => table(["Class", "Before (ha)", "Before %", "After (ha)", "After %"],
   L.map((x, k) => k ? `<tr><td><span class="chip"><i style="background:${x[1]}"></i>${x[0]}</span></td><td class="n">${f1(b[k] * HA)}</td><td class="n">${(100 * b[k] / Math.max(totB, 1)).toFixed(1)}</td><td class="n">${f1(a[k] * HA)}</td><td class="n">${(100 * a[k] / Math.max(totA, 1)).toFixed(1)}</td></tr>` : "").filter(Boolean), k => k > 0);
 function tab() {
+  if (st.mode === "ts") return tabTS();
   const r = st.res; let h = "";
-  for (const b of $("tabs").children) b.setAttribute("aria-selected", b.dataset.t === st.tab);
+  $("tabs").innerHTML = [["ponds","Algae &amp; ponds"],["lake","Lake condition"],["crop","Crop condition"],["land","Land change"]].map(([k, n]) => `<button role="tab" data-t="${k}" aria-selected="${k === st.tab}">${n}</button>`).join("");
   if (st.tab === "ponds") {
     const rows = r.ponds.filter(p => st.filter.has(p.status)).map(p => `<tr class="click" data-id="${p.id}"><td class="n">${p.id}</td><td><span class="chip"><i style="background:${PC[p.status]}"></i>${p.status}</span></td><td class="n">${p.area.toFixed(2)}</td><td class="n">${p.algae.toFixed(0)}</td><td class="n">${p.cov.toFixed(0)}</td><td class="n">${p.bloom.toFixed(0)}</td><td class="n">${p.open.toFixed(0)}</td><td class="n">${toLat(p.cy).toFixed(5)}</td><td class="n">${toLon(p.cx).toFixed(5)}</td></tr>`);
     h = `<div class="filters">${Object.entries(PC).map(([k, c]) => `<button data-f="${k}" aria-pressed="${st.filter.has(k)}"><span class="chip"><i style="background:${c}"></i>${k} (${r.ponds.filter(p => p.status === k).length})</span></button>`).join("")}</div>`
@@ -498,8 +541,10 @@ function tab() {
   }
   $("panel").innerHTML = h;
 }
-$("tabs").onclick = e => { const b = e.target.closest("button"); if (b && st.res) { st.tab = b.dataset.t; tab(); } };
+$("tabs").onclick = e => { const b = e.target.closest("button"); if (!b) return;
+  if (st.mode === "ts") { if (st.ts) { st.tsTab = b.dataset.t; tab(); } } else if (st.res) { st.tab = b.dataset.t; tab(); } };
 $("panel").onclick = e => {
+  if (st.mode === "ts") return panelTS(e);
   const f = e.target.closest("[data-f]"); if (f) { const k = f.dataset.f; st.filter.has(k) ? st.filter.delete(k) : st.filter.add(k); tab(); draw(); return; }
   const tr = e.target.closest("tr[data-id]"); if (tr) { select(+tr.dataset.id, true); return; }
   if (e.target.id === "copy") { const csv = ["id,status,area_ha,algae_pct,covered_pct,bloom_pct,open_pct,lat,lon", ...st.res.ponds.map(p => [p.id, p.status, p.area.toFixed(2), p.algae.toFixed(1), p.cov.toFixed(1), p.bloom.toFixed(1), p.open.toFixed(1), toLat(p.cy).toFixed(5), toLon(p.cx).toFixed(5)].join(","))].join("\n");
@@ -507,7 +552,8 @@ $("panel").onclick = e => {
 };
 const STEPS = ["Searching Sentinel-2 scenes… 7 found", "Masking clouds with the SCL band", "Building median composites", "Loading JRC historic water and WorldCover", "Computing NDVI, MNDWI, NDCI, FAI", "Detecting water bodies and algae", "Classifying crops and land change"];
 function run(instant) {
-  $("run").disabled = true; st.sel = null; $("popup").style.display = "none";
+  $("run").disabled = true; st.sel = null; st.hsel = null; $("popup").style.display = "none";
+  if (st.mode === "ts") return runTS(instant);
   const fin = () => { st.res = analyse(); st.analysed = true; $("status").style.display = "none"; $("bar").style.width = "0"; render(); aoiChanged(); };
   if (instant) return fin();
   let k = 0; $("status").style.display = "block";
@@ -515,10 +561,191 @@ function run(instant) {
   tick();
 }
 $("run").onclick = () => run(false);
+
+/* ================= Change over time (simulated 16 quarters) ================= */
+const T8 = 8; // TREES type id (after BARE = 7)
+const QL = []; for (let y = 2023; y <= 2026; y++) for (let q = 1; q <= 4; q++) QL.push(`${y} Q${q}`);
+const COV = [["No data / cloud",null],["Water","#1f6fd1"],["Bare / built-up","#c9a26b"],["Vegetation / crops","#2e8b3a"],["Floating algae / weeds","#00c49a"]];
+const CHG = [["No lasting change",null],["Vegetation loss → bare / built-up","#e8452c"],["Vegetation gain","#5fbf4a"],["New water / flooding","#1f6fd1"],["Water loss → dried / bare","#a0522d"],
+  ["Water → vegetation (infilled / cropped)","#d8c25a"],["Became covered by algae / weeds","#00c49a"],["Algae / weeds cleared","#6fd3ff"],["Temporary change (reverted)","#b06ad8"],["Other change","#888888"]];
+const PLASMA = ["#0d0887","#7e03a8","#cc4778","#f89540","#f0f921"];
+const TYPEMAP = {"3>2":1,"2>3":2,"2>1":3,"3>1":3,"1>2":4,"1>3":5,"1>4":6,"2>4":6,"3>4":6,"4>1":7};
+const TS = { type: new Uint8Array(16 * K), nd: new Float32Array(16 * K), h: new Float32Array(16 * K), n: nA };
+{
+  const season = [.95, .25, .85, .6], bh = []; for (let f = 0; f < 100; f++) bh[f] = .55 + .45 * rnd();
+  const TP = [[40,40,4,null],[60,110,5,null],[150,60,4,null],[230,250,5,null],[120,115,5,4],[180,200,6,7],[250,120,4,9],[20,285,5,11],[160,270,5,13],[270,180,4,2]];
+  const disc = (y, x, a, b, r) => (y - a) ** 2 + (x - b) ** 2 <= r * r;
+  for (let t = 0; t < 16; t++) {
+    const q = t % 4, lr = 72 - 18 * t / 15, tr = 21 + 12 * t / 15, fh = bh.map(v => Math.min(1, Math.max(0, v * season[q] + .05 * gauss())));
+    const cyc = 30 + rnd() * 240, cxc = 30 + rnd() * 240;
+    for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+      const i = y * N + x, f = Math.floor(y / 30) * 10 + Math.floor(x / 30);
+      let ty = y % 30 < 1.5 || x % 30 < 1.5 ? T.EDGE : T.FIELD, h = Math.min(1, Math.max(0, fh[f] + .06 * gauss()));
+      if ((y - 240) ** 2 + (x - 60) ** 2 < tr * tr) ty = T.TOWN;
+      if (disc(y, x, 75, 62, 13)) ty = t < 9 ? T8 : T.BARE;
+      if (lake(y, x, lr)) { ty = t < 10 ? T.WATER : T.BLOOM; if (!lake(y, x, lr * .92)) ty = T.MUDDY; if (t >= 12 && x > 222 && y < 90) ty = T.FLOAT; }
+      for (const p of TP) if (disc(y, x, p[0], p[1], p[2])) ty = p[3] !== null && t >= p[3] ? T.FLOAT : T.WATER;
+      if (disc(y, x, 130, 30, 5)) { ty = t < 8 ? T.WATER : t < 11 ? T.BARE : T.FIELD; if (t >= 11) h = .9; }
+      if (t >= 5 && y >= 213 && y < 237 && ((x >= 63 && x < 87) || (x >= 93 && x < 117))) ty = T.WATER;
+      if ((t === 6 || t === 7) && y > 255 && x > 140 && 255 + 12 * Math.abs(Math.sin(x / 17)) < y) ty = T.MUDDY;
+      const nd = ty === T8 ? .85 : ndviOf(ty, h, .6 * gauss());
+      if (q === 2 && (y - cyc) ** 2 / 4000 + (x - cxc) ** 2 / 9000 < 1) ty = 255;
+      TS.type[t * K + i] = ty; TS.nd[t * K + i] = nd; TS.h[t * K + i] = h;
+    }
+  }
+}
+const periods = () => st.interval === "q" ? [...Array(16).keys()] : [0, 4, 8, 12];
+const plabel = t => st.interval === "q" ? QL[t] : `Dry ${2022 + t / 4}–${String(23 + t / 4)}`;
+const curP = () => periods()[Math.min(st.t, periods().length - 1)];
+function coverAt(t, i) { const ty = TS.type[t * K + i]; if (ty === 255) return 0;
+  if (ty === T.WATER || ty === T.BLOOM || ty === T.MUDDY) return 1; if (ty === T.FLOAT) return 4; return TS.nd[t * K + i] >= .2 ? 3 : 2; }
+function tsAnalyse() {
+  const P = periods(), Tn = P.length, m = aoiMask(aoiGeom()), ctype = new Uint8Array(K), when = new Int16Array(K).fill(-1), recent = new Uint8Array(K);
+  const base = new Uint8Array(K), fin = new Uint8Array(K);
+  const area = P.map(() => [0, 0, 0, 0, 0]), starts = P.map(() => new Array(10).fill(0));
+  let valid = 0, changed = 0;
+  for (let i = 0; i < K; i++) { if (!m[i]) continue; valid++;
+    let b = 0, first = -1, streak = 0, start = 0, w = -1, last = 0;
+    for (let k = 0; k < Tn; k++) { const c = coverAt(P[k], i); area[k][c]++;
+      if (!c) continue; if (!b) { b = c; first = k; } last = c;
+      if (k > first && c !== b) { if (!streak) start = k; streak++; if (streak >= st.persist && w < 0) w = start; } else if (c === b) streak = 0; }
+    if (w < 0 && streak > 0) { w = start; recent[i] = 1; }
+    base[i] = b; fin[i] = last;
+    if (w >= 0 && last !== b) { let rs = -1; for (let k = Tn - 1; k >= 0; k--) { const c = coverAt(P[k], i); if (!c) continue; if (c === last) rs = k; else break; } if (rs > w) w = rs; }
+    if (w >= 0) { when[i] = w; changed++; ctype[i] = last === b ? 8 : TYPEMAP[b + ">" + last] || 9; starts[w][ctype[i]]++; } }
+  // hotspots: connected patches of one change type
+  const lab = new Int32Array(K), hot = []; let id = 0;
+  for (let i = 0; i < K; i++) { if (!ctype[i] || lab[i]) continue;
+    const k0 = ctype[i], q = [i], ws = []; lab[i] = ++id; let sx = 0, sy = 0, n = 0, rc = 0; const fr = [0,0,0,0,0], to = [0,0,0,0,0];
+    while (q.length) { const j = q.pop(), y = j / N | 0, x = j % N; sx += x; sy += y; n++; ws.push(when[j]); rc += recent[j]; fr[base[j]]++; to[fin[j]]++;
+      for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++) { const yy = y + dy, xx = x + dx, kk = yy * N + xx;
+        if (yy >= 0 && yy < N && xx >= 0 && xx < N && ctype[kk] === k0 && !lab[kk]) { lab[kk] = id; q.push(kk); } } }
+    if (n < 25) continue;
+    ws.sort((a, b) => a - b);
+    hot.push({ k: k0, area: n * HA, w: ws[n >> 1], recent: rc > n / 2, from: fr.indexOf(Math.max(...fr)), to: to.indexOf(Math.max(...to)), cx: sx / n + .5, cy: sy / n + .5 }); }
+  hot.sort((a, b) => b.area - a.area).forEach((h, k) => h.id = k + 1);
+  return { P, Tn, ctype, when, area, starts, hot, valid, changed };
+}
+function runTS(instant) {
+  const fin = () => { st.ts = tsAnalyse(); delete cache.ctype; delete cache.when; st.tsDone = true; st.pt = null;
+    $("status").style.display = "none"; $("bar").style.width = "0"; renderTS(); aoiChanged(); };
+  if (instant) return fin();
+  const steps = [`Searching Sentinel-2 scenes… ${st.interval === "q" ? 16 : 4} periods`, "Building one cloud-free composite per period", "Classifying cover in every period", "Finding lasting changes", "Grouping change hotspots"];
+  let k = 0; $("status").style.display = "block";
+  const tick = () => { if (k < steps.length) { $("status").textContent = steps[k]; $("bar").style.width = (100 * (k + 1) / steps.length) + "%"; k++; setTimeout(tick, 300); } else fin(); };
+  tick();
+}
+const typeName = k => CHG[k][0];
+function renderTS() {
+  const r = st.ts, ha = r.changed * HA, sums = new Array(10).fill(0);
+  for (let i = 0; i < K; i++) if (r.ctype[i]) sums[r.ctype[i]]++;
+  const top = sums.map((v, k) => [v, k]).slice(1).sort((a, b) => b[0] - a[0])[0];
+  $("headline").textContent = `${f1(ha)} ha changed (${(100 * r.changed / Math.max(r.valid, 1)).toFixed(1)}% of the area)` + (top[0] ? `; largest: ${typeName(top[1]).toLowerCase()}, ${f1(top[0] * HA)} ha` : "");
+  $("lede").textContent = `${r.Tn} ${st.interval === "q" ? "quarterly" : "dry-season"} images, ${plabel(r.P[0])} to ${plabel(r.P[r.Tn - 1])} (simulated) · a change must last ${st.persist} clear period${st.persist > 1 ? "s" : ""}`;
+  const a0 = r.area[0], a1 = r.area[r.Tn - 1], dl = (k, lab) => { const d = (a1[k] - a0[k]) * HA; return kpi(lab, `${f1(a1[k] * HA)} ha`, `${d >= 0 ? "+" : ""}${f1(d)} ha`, k === 4 ? d <= 0 : d >= 0); };
+  $("kpis").innerHTML = kpi("Periods analysed", r.Tn) + kpi("Change hotspots", r.hot.length) + dl(1, "Water, last period") + dl(3, "Vegetation, last period") + dl(4, "Algae / weeds, last period") + dl(2, "Bare / built-up, last period");
+  tab();
+}
+function lineChart(series, labels, yMin, yMax, unit) {
+  const W = Math.max(300, $("panel").clientWidth || 700), H = 270, L = 54, Rm = W < 520 ? 12 : 150, Tp = 26, B = 30;
+  const nice = v => { const e = 10 ** Math.floor(Math.log10(v)), f = v / e; return (f <= 1 ? 1 : f <= 2 ? 2 : f <= 2.5 ? 2.5 : f <= 5 ? 5 : 10) * e; };
+  const lo = yMin ?? 0, hi = yMax ?? nice((Math.max(...series.flatMap(s => s.values.filter(v => v != null))) || 1) * 1.05);
+  const X = k => L + (W - L - Rm) * (labels.length > 1 ? k / (labels.length - 1) : .5), Y = v => Tp + (H - Tp - B) * (1 - (v - lo) / (hi - lo));
+  const step = Math.ceil(labels.length / (W < 520 ? 4 : 8));
+  let g = `<svg class="chg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`;
+  for (let k = 0; k <= 4; k++) { const v = lo + (hi - lo) * k / 4; g += `<line x1="${L}" x2="${W - Rm}" y1="${Y(v)}" y2="${Y(v)}" stroke="var(--line)"/><text x="${L - 6}" y="${Y(v) + 4}" text-anchor="end">${Math.abs(hi - lo) < 5 ? v.toFixed(1) : Math.round(v).toLocaleString("en")}</text>`; }
+  labels.forEach((l, k) => { if (k % step === 0 || k === labels.length - 1) g += `<text x="${X(k)}" y="${H - 8}" text-anchor="middle">${l}</text>`; });
+  const ends = [];
+  for (const s of series) { let d = ""; s.values.forEach((v, k) => { if (v == null) return; d += (d ? "L" : "M") + X(k).toFixed(1) + "," + Y(v).toFixed(1); });
+    g += `<path d="${d}" fill="none" stroke="${s.color}" stroke-width="2.5"/>` + s.values.map((v, k) => v == null ? "" : `<circle cx="${X(k)}" cy="${Y(v)}" r="${s.dots ? 4 : 2.5}" fill="${s.dots ? s.dots[k] : s.color}" stroke="var(--bg)"/>`).join("");
+    const lk = s.values.length - 1 - [...s.values].reverse().findIndex(v => v != null); ends.push({ y: Y(s.values[lk]), s }); }
+  if (W >= 520) { ends.sort((a, b) => a.y - b.y); for (let k = 1; k < ends.length; k++) ends[k].y = Math.max(ends[k].y, ends[k - 1].y + 16);
+    for (const e of ends) g += `<text class="end" x="${W - Rm + 8}" y="${e.y + 4}" style="fill:${e.s.color}">${e.s.name}</text>`; }
+  g += `<text x="${L - 6}" y="13" text-anchor="end">${unit}</text></svg>`;
+  if (W < 520) g += `<div class="legend" style="position:static;max-width:none;margin-top:4px">${series.map(s => `<span><i style="background:${s.color}"></i>${s.name}</span>`).join("")}</div>`;
+  return g;
+}
+function tabTS() {
+  const r = st.ts; let h = "";
+  $("tabs").innerHTML = [["hot","Change hotspots"],["area","Area over time"],["point","Point history"]].map(([k, n]) => `<button role="tab" data-t="${k}" aria-selected="${k === st.tsTab}">${n}</button>`).join("");
+  if (!r) { $("panel").innerHTML = ""; return; }
+  const labs = r.P.map(plabel);
+  if (st.tsTab === "hot") {
+    const sums = new Array(10).fill(0); for (let i = 0; i < K; i++) if (r.ctype[i]) sums[r.ctype[i]]++;
+    const sumRows = sums.map((v, k) => [v, k]).filter(([v, k]) => k && v).sort((a, b) => b[0] - a[0]).map(([v, k]) => `<tr><td><span class="chip"><i style="background:${CHG[k][1]}"></i>${CHG[k][0]}</span></td><td class="n">${f1(v * HA)}</td><td class="n">${r.hot.filter(x => x.k === k).length}</td></tr>`);
+    const rows = r.hot.map(x => `<tr class="click" data-h="${x.id}"><td class="n">${x.id}</td><td><span class="chip"><i style="background:${CHG[x.k][1]}"></i>${CHG[x.k][0]}</span></td><td class="n">${x.area.toFixed(1)}</td><td style="white-space:nowrap">${labs[x.w]}${x.recent ? " (recent)" : ""}</td><td>${COV[x.from][0]} → ${COV[x.to][0]}</td><td class="n">${toLat(x.cy).toFixed(5)}</td><td class="n">${toLon(x.cx).toFixed(5)}</td></tr>`);
+    h = `<div class="two"><div>${table(["Type of change", "Area (ha)", "Patches"], sumRows, k => k > 0)}</div><ul class="notes" style="margin-top:0">
+      <li>Flagged changes include the new fish ponds dug in 2024 Q2, the tree grove cleared in 2025 Q2, ponds taken over by algae one after another, and the bazaar spreading into fields.</li>
+      <li>The 2024 monsoon flood is reported as a temporary change because the land returned to crops.</li>
+      <li>The harvest every Q2 is not flagged: it lasts one quarter only.</li></ul></div>
+      <h3 style="margin:16px 0 6px;font-size:18px">Hotspots, largest first</h3>${table(["#", "Type of change", "Area (ha)", "When", "From → to", "Lat", "Lon"], rows, k => [0, 2, 5, 6].includes(k))}
+      <p class="hint" style="margin-top:8px">Click a row to find it on the map, or click anywhere on the map to see that spot's history.</p>`;
+  } else if (st.tsTab === "area") {
+    const ser = [1, 3, 2, 4].map(k => ({ name: COV[k][0], color: COV[k][1], values: r.area.map(a => a[k] * HA) }));
+    const tot = r.starts.map(s => s.reduce((a, b) => a + b, 0)), mx = Math.max(...tot, 1);
+    const bars = r.starts.map((s, k) => `<div class="brow"><span>${labs[k]}</span><div class="stk" style="width:${100 * tot[k] / mx}%">${s.map((v, c) => v ? `<i style="flex:${v};background:${CHG[c][1]}" title="${CHG[c][0]}: ${f1(v * HA)} ha"></i>` : "").join("")}</div><span class="n">${f1(tot[k] * HA)} ha</span></div>`).join("");
+    const cloudy = r.area.map((a, k) => [100 * a[0] / Math.max(r.valid, 1), k]).filter(([v]) => v > 5).map(([v, k]) => `${labs[k]} (${v.toFixed(0)}%)`);
+    h = `<h3 style="margin:0 0 4px;font-size:18px">Area of each cover type per period</h3>${lineChart(ser, labs, 0, null, "ha")}
+      <p class="hint">Vegetation dips every Q2 (harvest) and recovers. Water falls as the beel shrinks, and algae and weeds rise from 2024. Cloud-hidden periods: ${cloudy.join(", ") || "none"}.</p>
+      <h3 style="margin:16px 0 6px;font-size:18px">When lasting changes started</h3>${bars}`;
+  } else {
+    if (!st.pt) { const x = r.hot[0]; st.pt = x ? [Math.floor(x.cy), Math.floor(x.cx)] : [150, 150]; }
+    const [py, px] = st.pt, i = py * N + px, cv = r.P.map(t => coverAt(t, i));
+    const nd = r.P.map((t, k) => cv[k] ? TS.nd[t * K + i] : null);
+    const k0 = r.ctype[i];
+    h = `<p style="margin:0 0 6px"><b>${toLat(py).toFixed(5)}, ${toLon(px).toFixed(5)}</b> · ${k0 ? `${CHG[k0][0]}, started ${labs[r.when[i]]}` : "No lasting change here"}</p>
+      ${lineChart([{ name: "NDVI (greenness)", color: "#2e8b3a", values: nd, dots: cv.map(c => COV[c][1] || "#999") }], labs, -0.6, 1, "NDVI")}
+      <p class="hint">Dots show the cover in each period: blue water, green vegetation, teal algae/weeds, brown bare. Gaps are cloud.</p>
+      <h3 style="margin:14px 0 4px;font-size:18px">Image timeline, 1 km around the point</h3><div class="chips">${r.P.map((t, k) => `<figure><canvas width="72" height="72" data-chip="${t}" style="border-color:${COV[cv[k]][1] || "#999"}"></canvas><figcaption>${labs[k]}</figcaption></figure>`).join("")}</div>`;
+  }
+  $("panel").innerHTML = h;
+  for (const c of $("panel").querySelectorAll("canvas[data-chip]")) { const g = c.getContext("2d"); g.imageSmoothingEnabled = false;
+    g.drawImage(raster("rgb:" + c.dataset.chip), st.pt[1] - 25, st.pt[0] - 25, 50, 50, 0, 0, 72, 72);
+    g.strokeStyle = "#ff2d95"; g.lineWidth = 2; g.strokeRect(33, 33, 6, 6); }
+}
+function panelTS(e) { const tr = e.target.closest("tr[data-h]"); if (tr) selectHot(+tr.dataset.h, true); }
+function hotAt(e) { if (!st.ts || !st.ov.hot) return null; const r = cvs.getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top;
+  return st.ts.hot.find(h => (ox + h.cx * sc - mx) ** 2 + (oy + h.cy * sc - my) ** 2 < 14 ** 2); }
+function showHot(h) { const el = $("popup"), labs = st.ts.P.map(plabel);
+  el.innerHTML = `<b>#${h.id} ${CHG[h.k][0]}</b><br>${h.area.toFixed(1)} ha · ${labs[h.w]}${h.recent ? " (recent)" : ""}<br>${COV[h.from][0]} → ${COV[h.to][0]}<br>${toLat(h.cy).toFixed(5)}, ${toLon(h.cx).toFixed(5)}`;
+  let x = ox + h.cx * sc + 14, y = oy + h.cy * sc - 20; if (x + 240 > W) x -= 268; y = Math.max(56, Math.min(H - 110, y));
+  el.style.left = x + "px"; el.style.top = y + "px"; el.style.display = "block"; }
+function selectHot(id, fly) { const h = st.ts.hot.find(x => x.id === id); if (!h) return; st.hsel = id; st.pt = [Math.floor(h.cy), Math.floor(h.cx)];
+  if (fly) { sc = Math.max(sc, Math.min(W, H) / 90); ox = W / 2 - h.cx * sc; oy = H / 2 - h.cy * sc; st.touched = true; }
+  draw(); showHot(h); if (fly) wrap.scrollIntoView({ behavior: "smooth", block: "center" }); }
+function legendTS() {
+  const parts = [], blk = (t, arr) => `<b>${t}</b>` + arr.filter(x => x[1]).map(([n, c]) => `<span><i style="background:${c}"></i>${n}</span>`).join("");
+  if (st.ts && st.ov.ctype) parts.push(blk("Type of change", CHG));
+  if (st.ts && st.ov.when) { const labs = st.ts.P.map(plabel); parts.push(`<b>When it changed</b><span><i style="background:${PLASMA[0]}"></i>${labs[0]}</span><span><i style="background:${PLASMA[4]}"></i>${labs[labs.length - 1]}</span>`); }
+  if (st.ov.cover) parts.push(blk(`Cover, ${plabel(curP())}`, COV));
+  if (!st.ts) parts.push("<b>Run the analysis to find changes</b>");
+  const lg = $("legend"); lg.classList.toggle("closed", st.legendClosed);
+  lg.innerHTML = `<button id="lgbtn" aria-expanded="${!st.legendClosed}">Legend ${st.legendClosed ? "▸" : "▾"}</button><div class="lg">${parts.join("")}</div>`;
+}
+function syncSlider() { const P = periods(); st.t = Math.min(st.t, P.length - 1); $("tslider").max = P.length - 1; $("tslider").value = st.t; $("tlabel").textContent = plabel(curP()); }
+$("tslider").oninput = () => { st.t = +$("tslider").value; syncSlider(); draw(); };
+let timer = null;
+$("play").onclick = () => { if (timer) { clearInterval(timer); timer = null; $("play").textContent = "▶"; return; }
+  $("play").textContent = "❚❚"; if (st.t >= periods().length - 1) st.t = 0;
+  timer = setInterval(() => { st.t++; if (st.t >= periods().length) { st.t = periods().length - 1; clearInterval(timer); timer = null; $("play").textContent = "▶"; } syncSlider(); draw(); }, 650); };
+$("interval").onchange = () => { st.interval = $("interval").value; st.t = periods().length - 1; syncSlider(); if (st.ts) run(false); else draw(); };
+$("persist").oninput = () => { st.persist = +$("persist").value; $("pv").textContent = st.persist; };
+$("persist").onchange = () => { if (st.ts) run(false); };
+$("modes").onclick = e => { const b = e.target.closest("button"); if (!b || b.dataset.m === st.mode) return;
+  st.mode = b.dataset.m; for (const x of $("modes").children) x.setAttribute("aria-pressed", x === b);
+  const ts = st.mode === "ts"; $("sec-ts").hidden = !ts; $("sec-two").hidden = ts; $("timebar").hidden = !ts;
+  $("sec2").textContent = ts ? "2 · Time frame" : "2 · Time periods";
+  $("bases").children[0].textContent = ts ? "Satellite, period shown" : "Satellite after"; $("bases").children[1].textContent = ts ? "Satellite, first period" : "Satellite before";
+  $("popup").style.display = "none"; buildOverlays(); syncSlider(); if (!st.touched) fit();
+  if (ts && !st.tsDone) run(false); else if (ts) renderTS(); else render(); draw(); };
+syncSlider();
+
 $("legend").onclick = e => { if (e.target.closest("#lgbtn")) { st.legendClosed = !st.legendClosed; legend(); } };
 st.legendClosed = wrap.getBoundingClientRect().width < 600;
 const ro = new ResizeObserver(resize); ro.observe(wrap);
 aoiChanged(); run(true);
+if (location.hash === "#change-over-time") $("modes").children[1].click();
+window.addEventListener("hashchange", () => { const want = location.hash === "#change-over-time" ? 1 : 0; if ((st.mode === "ts") !== !!want) $("modes").children[want].click(); });
 }
 </script>
 </body>

@@ -12,6 +12,23 @@ A Streamlit web app that compares two time periods of free **Sentinel-2** imager
 | 🖼️ **Imagery & indices** | True colour plus NDVI, NDWI, MNDWI, NDMI, NDTI, NDCI and FAI |
 | ⬇️ **Export** | Summary CSV, area GeoJSON, any layer as GeoTIFF |
 
+## Two kinds of analysis
+- **Compare two dates**: a before/after comparison with the tabs listed above.
+- **Change over time**: pick a time frame (e.g. 2022–2026) and one image per month, quarter, half-year, dry season or year. GeoWatch builds a cloud-free composite for every period and finds **any lasting change** in the area, not only in water bodies:
+
+| Change type | Typical cause |
+|---|---|
+| Vegetation loss → bare / built-up | new buildings, roads, brick fields, tree felling |
+| Vegetation gain | new orchards, recovery, char land greening |
+| New water / flooding | new fish ponds or ghers, river erosion, waterlogging |
+| Water loss → dried / bare | drained or dried ponds and beels |
+| Water → vegetation | ponds filled in, beel land cropped |
+| Became covered by algae / weeds | algae, duckweed, water hyacinth |
+| Algae / weeds cleared | pond cleaning |
+| Temporary change (reverted) | monsoon floods that receded |
+
+  A pixel counts as changed only when its cover (water, bare/built-up, vegetation, floating algae/weeds) stays different for a set number of clear periods. Single harvests and cloudy images are ignored, and the change is dated from when the new cover began. Results: a change-type map, a "when it changed" map, an NDVI greening/browning trend, area per cover type over time, a hotspot list (type, area, date, from → to, coordinates; CSV and GeoJSON), and a point history with an image timeline for any location.
+
 ## Install and run
 ```bash
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
@@ -19,10 +36,6 @@ pip install -r requirements.txt
 streamlit run app.py
 ```
 Open http://localhost:8501. Choose **Demo scene (offline)** to try it without downloading imagery.
-
-There is also a stand-alone clickable demo of the interface with simulated data: open `demo/index.html` in a browser (no install needed).
-
-![Demo results](preview.png)
 
 ## Choosing the area
 | Method | How |
@@ -81,11 +94,11 @@ Tips for Bangladesh
 ```
 app.py                       Streamlit interface
 geowatch/aoi.py              Area selection: admin units, places, search, circle, points, drawing, GeoJSON
-geowatch/data.py             Sentinel-2 composites, JRC water and WorldCover layers, demo scene
+geowatch/data.py             Sentinel-2 composites (two dates or a time series), JRC water and WorldCover, demo scenes
 geowatch/indices.py          Spectral indices incl. FAI
 geowatch/analysis.py         Algae/water-body status, pond inventory, crop, lake and land-change analysis
+geowatch/timeseries.py       Change over time: per-period cover, lasting-change detection, hotspots, point history
 geowatch/mapping.py          Base maps, overlays, raster reprojection to the web map
 geowatch/assets/             Bangladesh upazila boundaries (GeoJSON)
 tools/fix_admin.py           How the boundary file was built
-demo/index.html              Stand-alone clickable demo (simulated data)
 ```

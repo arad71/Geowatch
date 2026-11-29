@@ -23,6 +23,7 @@ from geowatch import aoi as G
 from geowatch import data as D
 from geowatch import indices as I
 from geowatch import mapping as M
+from geowatch import timeseries as TS
 
 st.set_page_config(page_title="GeoWatch Bangladesh", page_icon="🛰️", layout="wide")
 MAX_AREA_KM2 = 7000
@@ -43,6 +44,10 @@ st.sidebar.title("🛰️ GeoWatch Bangladesh")
 mode = st.sidebar.radio("Data source", ["Sentinel-2 (live)", "Demo scene (offline)"], horizontal=True,
                         help="Live mode downloads Sentinel-2 imagery from Microsoft Planetary Computer (free).")
 live = mode.startswith("Sentinel")
+analysis = st.sidebar.radio("Analysis", ["Compare two dates", "Change over time"], horizontal=True,
+                            help="Change over time builds one image per month/quarter/season/year and finds any "
+                                 "lasting change in the area: vegetation, buildings, water, algae.")
+ts_mode = analysis == "Change over time"
 
 st.sidebar.subheader("1 · Area of interest")
 METHODS = ["Administrative area", "Known place", "Search place name", "Circle (centre + radius)",
@@ -145,7 +150,26 @@ else:
     st.sidebar.caption("The demo scene is a synthetic area near Trishal, Mymensingh.")
 
 today = date.today()
-if live:
+if live and ts_mode:
+    st.sidebar.subheader("2 · Time frame")
+    c1, c2 = st.sidebar.columns(2)
+    ts_start = c1.date_input("From", date(today.year - 4, 12, 1))
+    ts_end = c2.date_input("To", today)
+    interval = st.sidebar.selectbox("One image per", D.INTERVALS,
+                                    help="Dry-season composites avoid monsoon cloud and crop-cycle noise. "
+                                         "Quarterly or monthly show seasonal change but need more images.")
+    max_cloud = st.sidebar.slider("Max cloud cover (%)", 5, 80, 40)
+    res_choice = st.sidebar.select_slider("Pixel size", ["Auto", 10, 20, 30, 60], value="Auto")
+    use_jrc = st.sidebar.checkbox("Include historic water (JRC)", value=True)
+    use_cropland = False
+if ts_mode:
+    if not live:
+        st.sidebar.subheader("2 · Time frame")
+        st.sidebar.caption("Demo: 16 quarterly images, 2023 Q1 – 2026 Q4.")
+    persist = st.sidebar.slider("A change must last (periods)", 1, 4, 2,
+                                help="Ignores one-off differences such as a single harvest or a cloudy image.")
+    min_patch = st.sidebar.slider("Smallest change patch (pixels)", 3, 50, 10)
+if live and not ts_mode:
     st.sidebar.subheader("2 · Time periods")
     st.sidebar.caption("Clearest skies: November–March. Monsoon (June–October) images are often cloudy.")
     b1, b2 = st.sidebar.columns(2)
@@ -245,6 +269,205 @@ if live:
         st.info("Choose an area in the sidebar.")
 
 run = st.button("▶ Run analysis", type="primary", width="stretch", disabled=live and geom is None)
+
+
+# ============================================================================
+# Change over time (time series)
+# ============================================================================
+def geotiff_bytes(arr, scene):
+    import rasterio
+    with rasterio.MemoryFile() as mem:
+        with mem.open(driver="GTiff", height=arr.shape[0], width=arr.shape[1], count=1,
+                      dtype="uint8" if arr.dtype == bool else arr.dtype.name, crs=scene.crs,
+                      transform=scene.transform, compress="deflate") as dst:
+            dst.write(arr.astype(dst.dtypes[0]), 1)
+        return mem.read()
+
+
+if ts_mode:
+    @st.cache_data(show_spinner=False, max_entries=4)
+    def get_ts_live(geom_wkt, start, end, interval, cloud, res, jrc):
+        g = wkt.loads(geom_wkt)
+        bbox = D.bbox_of(g)
+        scenes, labels = D.load_timeseries(bbox, str(start), str(end), interval, cloud, res)
+        h = min(s.bands["B04"].shape[0] for s in scenes)
+        w = min(s.bands["B04"].shape[1] for s in scenes)
+        inside = None
+        for s in scenes:
+            s.bands = {k: v[:h, :w] for k, v in s.bands.items()}
+            inside = G.scene_mask(g, s) if inside is None else inside
+            s.bands = {k: np.where(inside, v, np.nan).astype("float32") for k, v in s.bands.items()}
+        occ = D.load_aux(bbox, scenes[-1])["water_occurrence"] if jrc else None
+        return scenes, labels, occ
+
+    @st.cache_data(show_spinner=False)
+    def get_ts_demo():
+        sc, lab, aux = D.demo_timeseries()
+        return sc, lab, aux["water_occurrence"]
+
+    if run:
+        ss.go_ts = True
+    if not ss.get("go_ts"):
+        st.info("Pick an area and a time frame, then press **Run analysis**. "
+                "Choose **Demo scene** to see a simulated 4-year example.")
+        st.stop()
+    try:
+        with st.spinner("Downloading one cloud-free composite per period… (several minutes for long time frames)"
+                        if live else "Building demo time series…"):
+            if live:
+                if geom is None:
+                    st.stop()
+                scenes, labels, occ = get_ts_live(geom.wkt, ts_start, ts_end, interval, max_cloud, resolution, use_jrc)
+            else:
+                scenes, labels, occ = get_ts_demo()
+    except Exception as e:
+        st.error(f"Could not load imagery: {e}")
+        st.stop()
+    if len(scenes) < 2:
+        st.error("Fewer than two usable periods – widen the time frame or raise the cloud limit.")
+        st.stop()
+
+    res = TS.analyse(scenes, labels, persist, occ)
+    hot = TS.hotspots(res, scenes[-1], min_patch)
+    ref = scenes[-1]
+    changed = res["ctype"] > 0
+    valid_px = (res["cover"] > 0).any(0)
+    ch_ha = changed.sum() * res["px_ha"]
+    st.success(f"{len(labels)} periods: {labels[0]} → {labels[-1]} · {int(ref.resolution)} m pixels · "
+               f"change must last {persist} period(s)")
+
+    big = res["summary"].iloc[0] if len(res["summary"]) else None
+    st.subheader(f"{ch_ha:,.0f} ha changed ({100 * changed.sum() / max(valid_px.sum(), 1):.1f}% of the area)"
+                 + (f" – largest: {big['Change'].lower()} ({big['Area (ha)']:,.0f} ha)" if big is not None else ""))
+    k1, k2, k3, k4 = st.columns(4)
+    area = res["area"]
+    k1.metric("Periods analysed", len(labels))
+    k2.metric("Change patches", len(hot))
+    k3.metric("Water area, last period (ha)", f"{area['Water'].iloc[-1]:,.0f}",
+              f"{area['Water'].iloc[-1] - area['Water'].iloc[0]:+,.0f} since first")
+    k4.metric("Vegetation, last period (ha)", f"{area['Vegetation / crops'].iloc[-1]:,.0f}",
+              f"{area['Vegetation / crops'].iloc[-1] - area['Vegetation / crops'].iloc[0]:+,.0f} since first")
+
+    tabs = st.tabs(["🗺️ Change map", "📈 Area over time", "🔥 Change hotspots", "📍 Point history", "⬇️ Export"])
+
+    with tabs[0]:
+        from streamlit_folium import st_folium
+
+        c1, c2 = st.columns([2, 1])
+        show_period = c1.select_slider("Image shown for period", labels, value=labels[-1])
+        opacity = c2.slider("Layer opacity", 0.1, 1.0, 0.8, 0.05, key="ts_op")
+        pi = labels.index(show_period)
+        TLAYERS = {
+            "Type of change": lambda: M.colorize_classes(res["ctype"], TS.CHANGE),
+            "When it changed": lambda: M.colorize_continuous(res["when"].astype("float32"), "plasma", 0, len(labels) - 1,
+                                                             mask=changed),
+            "NDVI trend (greening / browning)": lambda: M.colorize_continuous(res["slope"], "PiYG", -0.05, 0.05),
+            f"Cover – {labels[0]}": lambda: M.colorize_classes(res["cover"][0], TS.COVER),
+            f"Cover – {show_period}": lambda: M.colorize_classes(res["cover"][pi], TS.COVER),
+            f"True colour – {show_period}": lambda: M.colorize_rgb(I.true_color(scenes[pi].bands),
+                                                                  np.isfinite(scenes[pi].bands["B04"])),
+            f"True colour – {labels[0]}": lambda: M.colorize_rgb(I.true_color(scenes[0].bands),
+                                                                 np.isfinite(scenes[0].bands["B04"])),
+        }
+        chosen = st.multiselect("Layers to add", list(TLAYERS),
+                                default=[f"True colour – {show_period}", "Type of change"])
+        tm = base_map(G.BD_CENTER, 13)
+        bounds = None
+        if ref.transform is not None:
+            for i, name in enumerate(chosen):
+                bounds = M.add_raster(tm, TLAYERS[name](), ref, name, opacity, show=(i >= len(chosen) - 2))
+        if live and geom is not None:
+            M.add_aoi(tm, geom)
+        if len(hot):
+            M.add_hotspots(tm, hot, {v[0]: v[1] for v in TS.CHANGE.values()})
+        if bounds:
+            (s_, w_), (n_, e_) = bounds
+            M.finish(tm, (w_, s_, e_, n_))
+        else:
+            M.finish(tm)
+        st_folium(tm, height=620, use_container_width=True, key="ts_map", returned_objects=[])
+        st.markdown(M.legend_html("Type of change", TS.CHANGE), unsafe_allow_html=True)
+        st.caption(f"'When it changed' runs from dark purple ({labels[0]}) to yellow ({labels[-1]}).")
+
+    with tabs[1]:
+        st.markdown("**Area of each cover type per period (ha)**")
+        st.line_chart(area.drop(columns=["Cloud / no data (%)"]), color=[TS.COVER[k][1] for k in range(1, 5)])
+        st.markdown("**When lasting changes started (ha per period)**")
+        if len(res["by_period"].columns):
+            bp = res["by_period"]
+            colors = {v[0]: v[1][:7] for v in TS.CHANGE.values()}
+            st.bar_chart(bp, color=[colors[c] for c in bp.columns])
+        st.dataframe(area, width="stretch")
+        cloudy = area[area["Cloud / no data (%)"] > 30].index.tolist()
+        if cloudy:
+            st.caption(f"Mostly cloudy: {', '.join(cloudy)}. Gaps are skipped when checking whether a change lasts.")
+
+    with tabs[2]:
+        if len(res["summary"]):
+            st.markdown("**Summary by type of change**")
+            st.dataframe(res["summary"], width="stretch", hide_index=True)
+        if len(hot):
+            types = st.multiselect("Show", sorted(hot["Change"].unique()), default=sorted(hot["Change"].unique()))
+            view = hot[hot["Change"].isin(types)].drop(columns=["_row", "_col"])
+            st.dataframe(view, width="stretch", hide_index=True)
+            feats = [{"type": "Feature", "geometry": {"type": "Point", "coordinates": [r.Lon, r.Lat]},
+                      "properties": {k: (v.item() if hasattr(v, "item") else v) for k, v in r.items()}}
+                     for _, r in view.iterrows() if np.isfinite(r.Lat)]
+            c1, c2 = st.columns(2)
+            c1.download_button("Hotspots (CSV)", view.to_csv(index=False), "change_hotspots.csv", "text/csv",
+                               width="stretch")
+            c2.download_button("Hotspots (GeoJSON)", json.dumps({"type": "FeatureCollection", "features": feats}),
+                               "change_hotspots.geojson", "application/geo+json", width="stretch")
+        else:
+            st.info("No lasting change patches found. Try a longer time frame or a smaller patch size.")
+
+    with tabs[3]:
+        c1, c2, c3 = st.columns([2, 1, 1])
+        opts_ = ["Enter coordinates"] + [f"#{r.ID} {r.Change} – {r['Area (ha)']} ha ({r.When})" for _, r in hot.iterrows()]
+        pick = c1.selectbox("Location", opts_, index=1 if len(hot) else 0)
+        if pick == "Enter coordinates":
+            lat = c2.number_input("Lat", value=float(hot.Lat.iloc[0]) if len(hot) else 24.59, format="%.5f")
+            lon = c3.number_input("Lon", value=float(hot.Lon.iloc[0]) if len(hot) else 90.39, format="%.5f")
+            try:
+                row, col = TS.latlon_to_pixel(ref, lat, lon)
+            except Exception:
+                row, col = -1, -1
+        else:
+            r_ = hot.iloc[opts_.index(pick) - 1]
+            row, col = int(r_["_row"]), int(r_["_col"])
+        H_, W_ = res["ctype"].shape
+        if 0 <= row < H_ and 0 <= col < W_:
+            hist = TS.point_history(res, row, col)
+            st.markdown(f"**{TS.CHANGE[int(res['ctype'][row, col])][0]}**"
+                        + (f" – started {labels[res['when'][row, col]]}" if res["when"][row, col] >= 0 else ""))
+            st.line_chart(hist[["NDVI", "MNDWI"]], color=["#2e8b3a", "#1f6fd1"])
+            st.caption("NDVI = greenness; MNDWI above 0 = water.")
+            st.markdown("**Image timeline (1 km around the point)**")
+            half = int(500 / ref.resolution)
+            r0, r1, c0, c1_ = max(0, row - half), min(H_, row + half), max(0, col - half), min(W_, col + half)
+            cols = st.columns(min(8, len(labels)))
+            for i, sc_ in enumerate(scenes):
+                chip = I.true_color({b: v[r0:r1, c0:c1_] for b, v in sc_.bands.items()})
+                cols[i % len(cols)].image(chip, caption=labels[i], width="stretch", clamp=True)
+            st.dataframe(hist, width="stretch")
+        else:
+            st.warning("That point is outside the analysed area.")
+
+    with tabs[4]:
+        st.download_button("Area per period (CSV)", area.to_csv(), "area_over_time.csv", "text/csv")
+        if ref.transform is not None:
+            try:
+                lay = {"change_type": res["ctype"], "change_period_index": res["when"],
+                       "ndvi_trend": res["slope"].astype("float32"), "cover_first": res["cover"][0],
+                       "cover_last": res["cover"][-1]}
+                name = st.selectbox("GeoTIFF layer", list(lay))
+                st.download_button(f"{name}.tif", geotiff_bytes(lay[name], ref), f"{name}.tif", "image/tiff")
+                st.caption("change_type codes: " + "; ".join(f"{k} = {v[0]}" for k, v in TS.CHANGE.items())
+                           + ". change_period_index: " + ", ".join(f"{i} = {l}" for i, l in enumerate(labels)) + ".")
+            except ImportError:
+                st.info("Install `rasterio` for GeoTIFF export.")
+    st.stop()
+
 
 
 # ----------------------------------------------------------------------------

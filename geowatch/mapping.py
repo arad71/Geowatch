@@ -190,3 +190,19 @@ def legend_html(title: str, legend: dict, skip_zero=True) -> str:
         f"border:1px solid #0003'></span>{n}</span>"
         for k, (n, c) in legend.items() if not (skip_zero and k == 0))
     return f"<div style='font-size:14px;margin:4px 0 10px'><b>{title}:</b> {items}</div>"
+
+
+def add_hotspots(m, df, colors: dict, show=True):
+    import folium
+
+    fg = folium.FeatureGroup(name="Change hotspots", show=show)
+    for _, r in df.iterrows():
+        if not np.isfinite(r["Lat"]):
+            continue
+        html = (f"<b>#{int(r['ID'])} {r['Change']}</b><br>{r['Area (ha)']} ha · {r['When']}<br>"
+                f"{r['From']} → {r['To']}<br>{r['Lat']}, {r['Lon']}")
+        folium.CircleMarker([r["Lat"], r["Lon"]], radius=max(4, min(14, 3 + r["Area (ha)"] ** 0.5)),
+                            color="#ffffff", weight=1.5, fill=True, fill_color=colors.get(r["Change"], "#888")[:7],
+                            fill_opacity=0.95, tooltip=f"#{int(r['ID'])} {r['Change']} – {r['When']}",
+                            popup=folium.Popup(html, max_width=280)).add_to(fg)
+    fg.add_to(m)
